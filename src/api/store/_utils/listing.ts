@@ -134,6 +134,11 @@ export function sanitizeSellerMetadata(metadata: unknown): Record<string, unknow
     if (settings?.[key] !== undefined) publicSettings[key] = settings[key]
   }
 
+  // us-board decision 5: a US shop's own choice to let AI assistants read it. The storefront's agent surfaces decide from
+  // it, and treat anything but `assistants: true` as no, so this one key is all that crosses.
+  const aiAccess = pick(settings?.ai_access, ['assistants'])
+  if (aiAccess) publicSettings.ai_access = aiAccess
+
   const calcom = pick(settings?.calcom, ['connected', 'booking_url', 'event_type_title'])
   if (calcom) publicSettings.calcom = calcom
 

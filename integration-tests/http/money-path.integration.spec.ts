@@ -32,6 +32,8 @@ import {
   Modules,
 } from '@medusajs/framework/utils'
 
+import { SELLER_MODULE } from '../../src/modules/seller'
+import { resolveProductSellerIds, resolveSellerProductIds } from '../../src/api/store/_utils/seller-catalog-query'
 import { inPersonSaleSuite } from './in-person-sale.suite'
 import { eventSeatsSuite } from './event-seats.suite'
 import { shippingQuoteCheckoutSuite } from './shipping-quote-checkout.suite'
@@ -184,6 +186,38 @@ medusaIntegrationTestRunner({
         expect(withItem.data.cart.items[0].unit_price).toBe(10000)
         expect(withItem.data.cart.subtotal).toBe(20000)
         expect(withItem.data.cart.total).toBeGreaterThanOrEqual(withItem.data.cart.subtotal)
+      })
+
+      it('one query names the owner of every product, for more shops than any default page', async () => {
+        // The marketplace reads used to ask once per shop (66 queries a request, 2026-12-03 outage). Proven here against
+        // the real engine: 20 shops, so a hidden page size of 15 loses some; one soft-deleted product, which comes back
+        // as a sparse slot; and the answer must match what the old per-shop query says, shop by shop.
+        const container = getContainer()
+        const sellers: any = container.resolve(SELLER_MODULE)
+        const products: any = container.resolve(Modules.PRODUCT)
+        const link = container.resolve(ContainerRegistrationKeys.LINK)
+        const created = await sellers.createSellers(Array.from({ length: 20 }, (_, i) => ({
+          slug: `taller-${i}`, name: `Taller ${i}`, clerk_user_id: `user_taller_${i}`, metadata: { operating_market: 'mx' },
+        })))
+        const items = await products.createProducts(Array.from({ length: 20 }, (_, i) => ({ title: `Pieza ${i}`, status: 'published' })))
+        for (let i = 0; i < 20; i++) {
+          // eslint-disable-next-line no-await-in-loop -- the same key shape as the sale suite, one at a time
+          await link.create({ [SELLER_MODULE]: { seller_id: created[i].id }, [Modules.PRODUCT]: { product_id: items[i].id } })
+        }
+        await products.softDeleteProducts([items[3].id])
+
+        const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const owner = await resolveProductSellerIds(container, created.map((s: any) => s.id))
+        // The fallback logs. Silence here means the ONE query worked, rather than the slow path covering for it.
+        expect(spy.mock.calls.filter(([m]) => String(m).includes('one-query owner lookup failed'))).toEqual([])
+        spy.mockRestore()
+
+        expect(owner.size).toBe(19)
+        expect(owner.has(items[3].id)).toBe(false)
+        for (let i = 0; i < 20; i++) {
+          const perShop = await resolveSellerProductIds(container, created[i].id)
+          expect([...owner].filter(([, s]) => s === created[i].id).map(([p]) => p).sort()).toEqual([...perShop].sort())
+        }
       })
 
       it('the storefront catalog serves the product through that key', async () => {

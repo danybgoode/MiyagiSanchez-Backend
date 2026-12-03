@@ -86,6 +86,12 @@ describe('public seller market projection', () => {
     )
   })
 
+  it('lets a shop\'s AI-assistants choice through, and only that key of the block (us-board decision 5)', () => {
+    const out = sanitizeSellerMetadata({ settings: { ai_access: { assistants: true, note: 'private' } } })
+    expect(out).toEqual({ settings: { ai_access: { assistants: true } } })
+    expect(sanitizeSellerMetadata({ settings: {} })).not.toHaveProperty('settings')
+  })
+
   it('does not mutate the seller metadata bag while sanitizing it', () => {
     sanitizeSellerMetadata(seller.metadata)
     expect(seller.metadata.operating_market).toBe('us')
