@@ -139,6 +139,11 @@ export function sanitizeSellerMetadata(metadata: unknown): Record<string, unknow
   const aiAccess = pick(settings?.ai_access, ['assistants'])
   if (aiAccess) publicSettings.ai_access = aiAccess
 
+  // us-board S2.5: when the maker confirmed that what they sell was made, designed or found by a person. The storefront
+  // puts a US shop's items on the shared board only after it. Only the date crosses.
+  const boardRule = pick(settings?.board_rule, ['accepted_at'])
+  if (boardRule) publicSettings.board_rule = boardRule
+
   const calcom = pick(settings?.calcom, ['connected', 'booking_url', 'event_type_title'])
   if (calcom) publicSettings.calcom = calcom
 

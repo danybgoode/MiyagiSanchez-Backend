@@ -90,6 +90,8 @@ describe('public seller market projection', () => {
     const out = sanitizeSellerMetadata({ settings: { ai_access: { assistants: true, note: 'private' } } })
     expect(out).toEqual({ settings: { ai_access: { assistants: true } } })
     expect(sanitizeSellerMetadata({ settings: {} })).not.toHaveProperty('settings')
+    expect(sanitizeSellerMetadata({ settings: { board_rule: { accepted_at: '2026-12-04T00:00:00.000Z', ip: 'private' } } }))
+      .toEqual({ settings: { board_rule: { accepted_at: '2026-12-04T00:00:00.000Z' } } })
   })
 
   it('does not mutate the seller metadata bag while sanitizing it', () => {
