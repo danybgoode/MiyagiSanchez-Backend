@@ -157,6 +157,8 @@ function typedResolverCallCount(file: string): number {
     'resolveSellerProductIdsWithSlots',
     'resolveSellerProductIdsFromRemoteQuery',
     'resolveSellerProductMetadataRecords',
+    // One query for many shops, through the same typed null-slot filter, in the same central file.
+    'resolveProductSellerIds',
   ])
   const resolverBindings = importedBindings(source, resolverNames)
   let count = 0
