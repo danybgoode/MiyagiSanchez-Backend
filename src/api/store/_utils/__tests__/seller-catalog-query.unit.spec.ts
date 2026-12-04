@@ -1,4 +1,5 @@
 import {
+  resolveProductSellerIds,
   resolveSellerProductIds,
   resolveSellerProductIdsWithSlots,
   resolveSellerProductMetadataRecords,
@@ -172,5 +173,32 @@ describe('resolveSellerProductIdsWithSlots', () => {
     const plain = await resolveSellerProductIds(fakeScope(slots).scope, 'seller_1')
     const withSlots = await resolveSellerProductIdsWithSlots(fakeScope(slots).scope, 'seller_1')
     expect(withSlots.ids).toEqual(plain)
+  })
+})
+
+describe('resolveProductSellerIds — one query for every shop', () => {
+  it('asks once and maps each product to its shop, dropping sparse slots', async () => {
+    const graph = jest.fn(async () => ({ data: [{ id: 's1', products: [{ id: 'p1' }, null] }, { id: 's2', products: [{ id: 'p2' }, { id: 'p1' }] }, { id: 's3' }] }))
+    const owner = await resolveProductSellerIds({ resolve: () => ({ graph }) }, ['s1', 's2', 's3'])
+    expect(graph).toHaveBeenCalledTimes(1)
+    expect([...owner]).toEqual([['p1', 's1'], ['p2', 's2']])
+  })
+
+  it('falls back to one query per shop when the engine refuses, and survives one unreadable shop', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    const graph = jest.fn(async (q: any) => {
+      if (Array.isArray(q.filters.id) || q.filters.id === 's2') throw new Error('refused')
+      return { data: [{ id: q.filters.id, products: [{ id: `p-${q.filters.id}` }] }] }
+    })
+    const owner = await resolveProductSellerIds({ resolve: () => ({ graph }) }, ['s1', 's2', 's3'])
+    expect([...owner]).toEqual([['p-s1', 's1'], ['p-s3', 's3']])
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
+  it('asks nothing for no shops', async () => {
+    const graph = jest.fn()
+    expect((await resolveProductSellerIds({ resolve: () => ({ graph }) }, [])).size).toBe(0)
+    expect(graph).not.toHaveBeenCalled()
   })
 })

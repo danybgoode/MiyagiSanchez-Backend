@@ -3,7 +3,7 @@ import { SELLER_MODULE } from '../../../modules/seller'
 import SellerModuleService from '../../../modules/seller/service'
 import { toListingShape, isFeaturedPin } from '../_utils/listing'
 import { isHiddenCatalogProduct } from '../_utils/support'
-import { resolveSellerProductIds } from '../_utils/seller-catalog-query'
+import { resolveProductSellerIds } from '../_utils/seller-catalog-query'
 import { isEnabled } from '../../../lib/flags'
 import {
   MARKETPLACE_CHANNEL_FIELDS,
@@ -71,23 +71,12 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const marketProducts = filterToMarketplaceChannel(products ?? [], gate.channel_id)
 
   // ── Step 2: Build product_id → seller map ──────────────────────────────────
-  // Fetch all sellers (plain list, no link traversal)
   const allSellers = await sellerService.listSellers({}, { take: 1000 })
+  const sellerById = new Map<string, any>(allSellers.map((seller: any) => [seller.id, seller]))
   const productToSeller = new Map<string, any>()
-
-  // For each seller, query their linked products using the working graph pattern
-  await Promise.all(
-    allSellers.map(async (seller) => {
-      try {
-        const productIds = await resolveSellerProductIds(req.scope, seller.id)
-        for (const productId of productIds) {
-          productToSeller.set(productId, seller)
-        }
-      } catch {
-        // Seller has no linked products yet — skip
-      }
-    })
-  )
+  for (const [productId, sellerId] of await resolveProductSellerIds(req.scope, [...sellerById.keys()])) {
+    productToSeller.set(productId, sellerById.get(sellerId))
+  }
 
   // ── Step 3: Map to listing shape ──────────────────────────────────────────
   let listings = marketProducts.map((p: any) =>

@@ -211,6 +211,51 @@ export async function resolveSellerProductIdsWithSlots(
 }
 
 /**
+ * Which seller owns each linked product, for a set of sellers, in ONE query (2026-12-03).
+ *
+ * The marketplace reads asked `resolveSellerProductIds` once PER SELLER: 66 queries to serve one catalog request, on a
+ * database pool shared with checkout. A few requests at once (a crawler, a test run, a campaign post) saturated it, and
+ * shop pages answered 500 until the process restarted.
+ *
+ * Same entity, same fields, same `id` filter as the single-seller query, with an array: proven against the real engine
+ * in `integration-tests/http/money-path.integration.spec.ts`, never only against a fake `graph`. If the one query ever
+ * throws, this falls back to the per-seller reads, so an engine change degrades to slow instead of to a catalog whose
+ * listings have no shop. Sparse slots of soft-deleted products are dropped by the same filter as everywhere else.
+ */
+export async function resolveProductSellerIds(scope: any, sellerIds: readonly string[]): Promise<Map<string, string>> {
+  const owner = new Map<string, string>()
+  if (sellerIds.length === 0) return owner
+  const add = (sellerId: string, products: SellerProductSlot[] | undefined) => {
+    for (const product of (products ?? []).filter(isResolvedSellerProduct)) {
+      if (!owner.has(product.id)) owner.set(product.id, sellerId)
+    }
+  }
+  try {
+    const remoteQuery = scope.resolve('remoteQuery') as GraphQueryLike
+    const { data: rows } = await remoteQuery.graph({
+      entity: 'seller',
+      fields: ['id', 'products.id'],
+      filters: { id: [...sellerIds] },
+      // Explicit: an unpaginated module list can default to a handful of rows, and every shop past it would vanish.
+      pagination: { take: sellerIds.length, skip: 0 },
+    })
+    for (const row of (rows ?? []) as Array<{ id: string; products?: SellerProductSlot[] }>) add(row.id, row.products)
+    return owner
+  } catch (error) {
+    console.error('[seller-catalog] one-query owner lookup failed; reading per seller', error instanceof Error ? error.message : error)
+    owner.clear()
+    for (const sellerId of sellerIds) {
+      try {
+        for (const id of await resolveSellerProductIds(scope, sellerId)) if (!owner.has(id)) owner.set(id, sellerId)
+      } catch {
+        // This seller could not be read: its products list without a shop, as before.
+      }
+    }
+    return owner
+  }
+}
+
+/**
  * The checkout support resolver still receives Medusa's legacy callable
  * remote-query seam as an injected dependency. Keep its row parsing on the
  * same typed null filter rather than duplicating the unsafe map locally.

@@ -3,7 +3,7 @@ import { SELLER_MODULE } from '../../../../modules/seller'
 import SellerModuleService from '../../../../modules/seller/service'
 import { toListingShape } from '../../_utils/listing'
 import { isHiddenCatalogProduct } from '../../_utils/support'
-import { resolveSellerProductIds } from '../../_utils/seller-catalog-query'
+import { resolveProductSellerIds } from '../../_utils/seller-catalog-query'
 import {
   MARKETPLACE_CHANNEL_FIELDS,
   productInMarketplaceChannel,
@@ -54,19 +54,9 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   }
 
   // Find which seller owns this product
-  let seller: any = null
   const allSellers = await sellerService.listSellers({}, { take: 1000 })
-  for (const s of allSellers) {
-    try {
-      const productIds = await resolveSellerProductIds(req.scope, s.id)
-      if (productIds.has(id)) {
-        seller = s
-        break
-      }
-    } catch {
-      // no products linked
-    }
-  }
+  const ownerId = (await resolveProductSellerIds(req.scope, allSellers.map((s: any) => s.id))).get(id)
+  const seller: any = allSellers.find((s: any) => s.id === ownerId) ?? null
 
   res.json({ listing: toListingShape(product, seller, gate.market), market_code: gate.market })
 }
