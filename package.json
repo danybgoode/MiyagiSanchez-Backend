@@ -13,8 +13,8 @@
     "medusa"
   ],
   "scripts": {
-    "build": "medusa build",
-    "dev": "medusa develop",
+    "build": "node --import ./scripts/register-vite8-hooks.mjs node_modules/@medusajs/cli/cli.js build",
+    "dev": "node --import ./scripts/register-vite8-hooks.mjs node_modules/@medusajs/cli/cli.js develop",
     "flags:sync": "ts-node scripts/flags-sync.ts",
     "lint": "eslint src",
     "start": "medusa start",
