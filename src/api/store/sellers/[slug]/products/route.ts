@@ -57,8 +57,11 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
       'type.*',
       'tags.*',
     ],
-    filters: { status: 'published' },
-    pagination: { take: 2000, skip: 0 },
+    // This shop's products only. It used to read every published product on the platform (up to 2000, with prices,
+    // photos and stock) to show one shop, so shop pages took 1 to 4.5 s to answer and got slower with every new listing
+    // anywhere (audit, 2026-12-30).
+    filters: { id: linkedIds, status: 'published' },
+    pagination: { take: linkedIds.length, skip: 0 },
   })
 
   const matchedProducts = (allProducts ?? [])
