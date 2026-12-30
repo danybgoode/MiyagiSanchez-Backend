@@ -11,37 +11,15 @@
  *   route only closes a seller counter (the symmetric half of S2.2).
  *
  * State rides order.metadata.pickup_appointment (Medusa-first, no new table). Pure write —
- * no money path. Auth: Clerk JWT — must match the order's customer.
+ * no money path. Auth: the order's buyer (see _utils/buyer-order.ts).
  */
 
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { Modules } from '@medusajs/framework/utils'
-import { extractClerkUserId } from '../../../../../_utils/clerk-auth'
-
-async function resolveOrderForBuyer(req: MedusaRequest, orderId: string) {
-  const clerkUserId = extractClerkUserId(req)
-  if (!clerkUserId) return { order: null, code: 401 as const }
-
-  const customerService: any = req.scope.resolve(Modules.CUSTOMER)
-  const orderService: any = req.scope.resolve(Modules.ORDER)
-
-  const [customer] = await customerService.listCustomers(
-    { external_id: clerkUserId },
-    { select: ['id', 'email'] }
-  )
-  if (!customer) return { order: null, code: 404 as const }
-
-  const [order] = await orderService.listOrders(
-    { id: orderId, customer_id: customer.id },
-    { select: ['id', 'status', 'metadata'], relations: ['items'] }
-  )
-  if (!order) return { order: null, code: 404 as const }
-  return { order, code: 200 as const }
-}
+import { resolveBuyerOrder } from '../../../../../_utils/buyer-order'
 
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
-  const { id: orderId } = req.params
-  const { order, code } = await resolveOrderForBuyer(req, orderId)
+  const { order, code } = await resolveBuyerOrder(req, [])
   if (!order) return res.status(code).json({ message: code === 401 ? 'Unauthorized' : 'Order not found' })
 
   const meta = (order.metadata ?? {}) as Record<string, unknown>
@@ -50,7 +28,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
 
 export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
   const { id: orderId } = req.params
-  const { order, code } = await resolveOrderForBuyer(req, orderId)
+  const { order, code } = await resolveBuyerOrder(req, [])
   if (!order) return res.status(code).json({ message: code === 401 ? 'Unauthorized' : 'Order not found' })
 
   const body = (req.body ?? {}) as { action?: string }

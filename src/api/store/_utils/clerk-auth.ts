@@ -42,9 +42,11 @@ export async function getClerkUserEmails(clerkUserId: string): Promise<string[]>
     })
     if (!res.ok) return []
     const user = await res.json() as {
-      email_addresses?: Array<{ email_address?: string }>
+      email_addresses?: Array<{ email_address?: string; verification?: { status?: string } | null }>
     }
+    // Only a VERIFIED address proves anything: orders are matched by email, and anyone can type somebody else's.
     const emails = (user.email_addresses ?? [])
+      .filter((e) => e.verification?.status === 'verified')
       .map((e) => e.email_address?.toLowerCase())
       .filter((e): e is string => !!e)
     _clerkEmailCache.set(clerkUserId, { emails, at: Date.now() })
@@ -126,7 +128,11 @@ export async function resolveOrCreateBuyerCustomer(
   scope: MedusaRequest['scope'],
   opts: { clerkUserId: string; email?: string | null; firstName?: string | null; lastName?: string | null },
 ): Promise<string | null> {
-  const email = opts.email?.trim().toLowerCase() || null
+  // The email comes from the checkout form. Linking this account to a customer by an address it has not verified would
+  // hand it that person's order history, so an address that is not theirs is replaced by one that is.
+  const verified = await getClerkUserEmails(opts.clerkUserId)
+  const asked = opts.email?.trim().toLowerCase() || null
+  const email = asked && verified.includes(asked) ? asked : verified[0] ?? null
   const customerService = scope.resolve(Modules.CUSTOMER) as any
 
   // Prefer a customer already linked to this Clerk id; else match by email.

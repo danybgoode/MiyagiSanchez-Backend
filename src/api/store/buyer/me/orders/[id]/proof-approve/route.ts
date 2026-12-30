@@ -7,40 +7,17 @@
  * Advisory only — this never gates shipping in v1, mirrors the buyer
  * `report-payment` pattern (flag + timestamp on metadata, no new table).
  *
- * Auth: Clerk JWT — must be the buyer who owns the order (customer_id or email).
+ * Auth: the order's buyer (see _utils/buyer-order.ts).
  */
 
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
-import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
-import { resolveBuyerCustomerIds } from '../../../../../_utils/clerk-auth'
+import { Modules } from '@medusajs/framework/utils'
+import { resolveBuyerOrder } from '../../../../../_utils/buyer-order'
 
 export async function POST(req: MedusaRequest, res: MedusaResponse) {
-  const { clerkUserId, customerIds, emails } = await resolveBuyerCustomerIds(req)
-  if (!clerkUserId) return res.status(401).json({ message: 'Unauthorized' })
-  if (!customerIds.length && !emails.length) return res.status(404).json({ message: 'Order not found' })
-
   const { id: orderId } = req.params
-
-  let order: Record<string, unknown>
-  try {
-    const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
-    const { data } = await (query as any).graph({
-      entity: 'order',
-      fields: ['id', 'email', 'customer_id', 'metadata'],
-      filters: { id: orderId },
-    })
-    const result = (data ?? [])[0]
-    if (!result) return res.status(404).json({ message: 'Order not found' })
-    order = result as Record<string, unknown>
-  } catch {
-    return res.status(404).json({ message: 'Order not found' })
-  }
-
-  const ownsByCustomer = !!order.customer_id && customerIds.includes(order.customer_id as string)
-  const ownsByEmail = !!order.email && emails.includes(String(order.email).toLowerCase())
-  if (!ownsByCustomer && !ownsByEmail) {
-    return res.status(404).json({ message: 'Order not found' })
-  }
+  const { order, code } = await resolveBuyerOrder(req, [])
+  if (!order) return res.status(code).json({ message: code === 401 ? 'Unauthorized' : 'Order not found' })
 
   const meta = (order.metadata ?? {}) as Record<string, unknown>
   if (!meta.proof_sent) {

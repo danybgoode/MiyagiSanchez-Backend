@@ -14,41 +14,19 @@
  *   The buyer confirms they received an off-platform (SPEI/cash) refund, closing the
  *   two-sided ladder: transferencia_pendiente → confirmado. Only the buyer can close it.
  *
- * Auth: Clerk JWT — must match the order's customer.
+ * Auth: the order's buyer (see _utils/buyer-order.ts).
  */
 
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { Modules } from '@medusajs/framework/utils'
-import { extractClerkUserId } from '../../../../../_utils/clerk-auth'
+import { resolveBuyerOrder } from '../../../../../_utils/buyer-order'
 
 const VALID_REASONS = ['not_as_described', 'damaged', 'wrong_item', 'changed_mind', 'other'] as const
-
-async function resolveOrderForBuyer(req: MedusaRequest, orderId: string) {
-  const clerkUserId = extractClerkUserId(req)
-  if (!clerkUserId) return { order: null, customer: null, code: 401 as const }
-
-  const customerService: any = req.scope.resolve(Modules.CUSTOMER)
-  const orderService: any = req.scope.resolve(Modules.ORDER)
-
-  const [customer] = await customerService.listCustomers(
-    { external_id: clerkUserId },
-    { select: ['id', 'email'] }
-  )
-  if (!customer) return { order: null, customer: null, code: 404 as const }
-
-  const [order] = await orderService.listOrders(
-    { id: orderId, customer_id: customer.id },
-    { select: ['id', 'status', 'total', 'currency_code', 'email', 'metadata'], relations: ['items'] }
-  )
-  if (!order) return { order: null, customer, code: 404 as const }
-  return { order, customer, code: 200 as const }
-}
 
 // ── GET — return status ───────────────────────────────────────────────────────
 
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
-  const { id: orderId } = req.params
-  const { order, code } = await resolveOrderForBuyer(req, orderId)
+  const { order, code } = await resolveBuyerOrder(req, ['status'])
   if (!order) return res.status(code).json({ message: code === 401 ? 'Unauthorized' : 'Order not found' })
 
   const meta = (order.metadata ?? {}) as Record<string, unknown>
@@ -59,8 +37,8 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
 
 export async function POST(req: MedusaRequest, res: MedusaResponse) {
   const { id: orderId } = req.params
-  const { order, customer, code } = await resolveOrderForBuyer(req, orderId)
-  if (!order || !customer) return res.status(code).json({ message: code === 401 ? 'Unauthorized' : 'Order not found' })
+  const { order, code } = await resolveBuyerOrder(req, ['status', 'total', 'currency_code'])
+  if (!order) return res.status(code).json({ message: code === 401 ? 'Unauthorized' : 'Order not found' })
 
   const body = (req.body ?? {}) as { reason?: string; description?: string }
 
@@ -87,7 +65,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     status: 'requested',
     reason: body.reason,
     description: body.description?.trim() || null,
-    buyer_email: customer.email ?? order.email ?? null,
+    buyer_email: order.email ?? null,
     order_total_cents: order.total ?? 0,
     currency: order.currency_code ?? 'mxn',
     requested_at: new Date().toISOString(),
@@ -110,7 +88,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
 
 export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
   const { id: orderId } = req.params
-  const { order, code } = await resolveOrderForBuyer(req, orderId)
+  const { order, code } = await resolveBuyerOrder(req, ['status'])
   if (!order) return res.status(code).json({ message: code === 401 ? 'Unauthorized' : 'Order not found' })
 
   const body = (req.body ?? {}) as { action?: string }
