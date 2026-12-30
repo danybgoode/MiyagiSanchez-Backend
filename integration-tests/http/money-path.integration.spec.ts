@@ -37,6 +37,7 @@ import { resolveProductSellerIds, resolveSellerProductIds } from '../../src/api/
 import { inPersonSaleSuite } from './in-person-sale.suite'
 import { eventSeatsSuite } from './event-seats.suite'
 import { stockLocationsSuite } from './stock-locations.suite'
+import { buyerOrderSuite } from './buyer-order.suite'
 import { shippingQuoteCheckoutSuite } from './shipping-quote-checkout.suite'
 
 // Flags a suite forces for its own tests (cleared after each). Without Golden Frijoles in CI every
@@ -65,6 +66,9 @@ medusaIntegrationTestRunner({
 
     // Each shop's own stock locations: sold from, shipped from, and never mixed with another shop's.
     stockLocationsSuite(getContainer, api)
+
+    // Who may open and act on an order: its buyer, with an account or with the order's private key.
+    buyerOrderSuite(getContainer, api)
 
     describe('money path — a publishable key buys exactly what it should', () => {
       let regionId: string

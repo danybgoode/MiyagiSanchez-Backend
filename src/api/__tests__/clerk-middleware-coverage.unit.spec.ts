@@ -71,7 +71,8 @@ const allRoutes = routeFiles(API_ROOT)
 
 /**
  * A route consumes Clerk identity iff it imports the helpers that read it. Matched on
- * the IMPORT, not on a name that could appear in a comment — and `resolveSeller` is
+ * the IMPORT, not on a name that could appear in a comment. `buyer-order` counts: it reads the identity for every
+ * buyer order route. `resolveSeller` is
  * deliberately included because it is `clerk-auth`'s own Clerk-keyed seller lookup.
  *
  * BOTH quote styles, and an optional extension. The first version of this matched
@@ -80,7 +81,7 @@ const allRoutes = routeFiles(API_ROOT)
  * population while the guard stayed green. A detector that only recognises the style
  * that happens to be in use today is a guard with an expiry date on it.
  */
-export const CLERK_AUTH_IMPORT = /from\s+['"][^'"]*_utils\/clerk-auth(\.[cm]?[jt]s)?['"]/
+export const CLERK_AUTH_IMPORT = /from\s+['"][^'"]*_utils\/(?:clerk-auth|buyer-order)(\.[cm]?[jt]s)?['"]/
 
 /**
  * A hand-rolled JWT payload decode: split the token on a dot, then base64-decode the
@@ -101,6 +102,8 @@ describe('Clerk verification — middleware coverage', () => {
       'src/api/store/sellers/me/stripe-connect/route.ts'.split('/').join(sep),
     )
     expect(clerkRoutes.length).toBeGreaterThan(30)
+    // Reads the identity through `buyer-order`, not `clerk-auth` directly.
+    expect(clerkRoutes.map(rel)).toContain('src/api/store/buyer/me/orders/[id]/return-request/route.ts'.split('/').join(sep))
   })
 
   it.each(clerkRoutes.map((file) => [urlPath(file), file]))(
