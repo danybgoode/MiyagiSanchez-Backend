@@ -13,6 +13,7 @@
  * page calls POST /store/carts/:id/complete which runs authorizePayment.
  */
 
+import { checkoutChannel } from '../../../../../lib/sale-channel'
 import Stripe from 'stripe'
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { Modules, ContainerRegistrationKeys } from '@medusajs/framework/utils'
@@ -366,6 +367,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     shipping_quote?: CheckoutShippingQuote
     escrow?: boolean              // buyer explicitly opts in to escrow when mode='optional'
     origin_domain?: string        // tenant custom domain the buyer came from (own-channel hop)
+    channel?: string              // where the sale happens; a label only (lib/sale-channel.ts)
     support?: {
       amount_cents?: number
       supporter_name?: string
@@ -411,6 +413,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     if (!raw || raw.length > 253) return null
     return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(raw) ? raw : null
   })()
+
+  const saleChannel = checkoutChannel({ channel: body.channel, originDomain })
 
   // Rule: coordinated delivery (none/coord/service/rental) requires manual payment
   // coordination. Card payments create buyer anxiety when there is no structured
@@ -1112,7 +1116,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
           channel: supportCheckout?.channel,
         } : {}),
         // Own-channel attribution + return target (see originDomain above).
-        ...(originDomain ? { origin_domain: originDomain, ...(supportMetadata ? {} : { channel: 'custom_domain' }) } : {}),
+        ...(originDomain ? { origin_domain: originDomain } : {}),
+        ...(saleChannel && !supportMetadata ? { channel: saleChannel } : {}),
       },
     } as any)
   } catch (e) {

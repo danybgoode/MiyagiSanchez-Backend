@@ -23,6 +23,8 @@
  */
 import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import { createProductsWorkflow, createRegionsWorkflow } from '@medusajs/medusa/core-flows'
+import { listOrdersForSeller } from '../../src/api/store/sellers/me/orders/route'
+import { summarizeOwnShops } from '../../src/api/store/_utils/sales-summary'
 import { SELLER_MODULE } from '../../src/modules/seller'
 import { setupFulfillmentInfrastructure } from '../../src/api/store/_utils/fulfillment'
 
@@ -257,6 +259,11 @@ export function shippingQuoteCheckoutSuite(
       return cart as any
     }
 
+    async function cartIdOf(container: any, orderId: string): Promise<string> {
+      const { data } = await container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: 'order', fields: ['id', 'cart.id'], filters: { id: orderId } })
+      return data[0].cart.id
+    }
+
     it('a signed Correos rate is charged exactly: shipping method + payment collection', async () => {
       const rate = await quote([productId])
       // The rates route signs every rate it returns; an unsigned one could never be charged.
@@ -274,6 +281,39 @@ export function shippingQuoteCheckoutSuite(
       expect(Number(cart.payment_collection.amount)).toBe(ITEM_CENTS + rate.amountCents)
       expect(cart.metadata.shipping_amount_cents).toBe(rate.amountCents)
       expect(cart.metadata.shipping_carrier).toBe('correos_mx')
+    })
+
+    it('an order says where it was sold, and the owner sees it in the summary of their shops', async () => {
+      const container = getContainer()
+      const order = async (label: Record<string, unknown>) => {
+        const cartId = await cartWith([variantId])
+        const started = await statusOf(startCheckout(cartId, { shipping_quote: quoteFrom(await quote([productId])), ...label }))
+        expect(started).toMatchObject({ status: 200 })
+        const done = await statusOf(api.post(`/store/carts/${cartId}/complete`, {}, { headers }))
+        expect(done.data.type).toBe('order')
+        return done.data.order.id as string
+      }
+      const byAgent = await order({ channel: 'agent' })
+      const ownSite = await order({ channel: 'marketplace', origin_domain: 'tallerdeluz.mx' })
+      // A checkout may not pass itself off as a counter sale.
+      const forged = await order({ channel: 'in_person' })
+
+      const listed = await listOrdersForSeller(container, sellerId, 'Taller de Luz')
+      const channels = Object.fromEntries(listed.map((o) => [o.id, o.channel]))
+      expect(channels).toEqual({ [byAgent]: 'agent', [ownSite]: 'custom_domain', [forged]: null })
+
+      // The seller confirmed one transfer: that one is a sale, the other two still wait for their money.
+      const orders = container.resolve(Modules.ORDER)
+      const [paid] = await orders.listOrders({ id: byAgent })
+      await orders.updateOrders([{ id: byAgent, metadata: { ...paid.metadata, payment_received: true } }])
+      await container.resolve(SELLER_MODULE).createSellers([{ slug: 'luz-dos', name: 'Luz dos', clerk_user_id: 'user_luz', metadata: { operating_market: 'mx' } }])
+      const shops: any[] = await summarizeOwnShops(container, 'user_luz', 30)
+      const total = Number((await chargedOf((await cartIdOf(container, byAgent)))).payment_collection.amount)
+      expect(shops).toHaveLength(2) // both of this person's shops, and not the stranger's
+      expect(shops.find((s: any) => s.id === sellerId)).toMatchObject({
+        unavailable: false, awaiting_payment: 2, rows: [{ channel: 'agent', currency: 'MXN', orders: 1, amount_cents: total }],
+      })
+      expect(shops.find((s: any) => s.slug === 'luz-dos')).toMatchObject({ unavailable: false, awaiting_payment: 0, rows: [] })
     })
 
     it('a bundle quote for two products checks out a cart of those two products', async () => {
