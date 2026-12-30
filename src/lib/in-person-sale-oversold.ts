@@ -19,7 +19,8 @@ import { createWorkflow, WorkflowResponse } from '@medusajs/framework/workflows-
 import { createOrdersStep } from '@medusajs/medusa/core-flows'
 import type { CreateOrderDTO } from '@medusajs/framework/types'
 import { appendOrderLedger } from './profit-ledger-write'
-import { resolveStockLocationId } from '../api/store/_utils/inventory'
+import { readStockLevels } from '../api/store/_utils/inventory'
+import { availableAt, pickSaleLocation } from './stock-plan'
 import { planOversoldDecrement, type InPersonSaleInput } from './in-person-sale'
 
 type Scope = { resolve: (key: string) => any }
@@ -172,7 +173,6 @@ async function takeStockOnce(
   const before = await readMeta()
   if (before.oversold_stock_done === true) return before.oversold?.lines ?? []
 
-  const locationId = await resolveStockLocationId(scope, 'mx')
   const inventory = scope.resolve(Modules.INVENTORY)
   const { data: invRows } = await query.graph({
     entity: 'variant',
@@ -182,7 +182,7 @@ async function takeStockOnce(
   const itemOf: Record<string, string | undefined> = {}
   for (const v of (invRows ?? []) as any[]) {
     const itemId = v?.inventory_items?.[0]?.inventory_item_id
-    if (v?.manage_inventory && itemId && locationId) itemOf[v.id] = itemId
+    if (v?.manage_inventory && itemId) itemOf[v.id] = itemId
   }
   const keys = [...new Set(Object.values(itemOf).filter(Boolean) as string[])]
 
@@ -190,11 +190,15 @@ async function takeStockOnce(
     const meta = await readMeta()
     if (meta.oversold_stock_done === true) return (meta.oversold?.lines ?? []) as ReturnType<typeof planOversoldDecrement>
     const available: Record<string, number | null> = {}
+    const locationOf: Record<string, string | null> = {}
     for (const l of lines) {
       const itemId = itemOf[l.variant_id]
       if (!itemId) { available[l.variant_id] = null; continue }
-      const [level] = await inventory.listInventoryLevels({ inventory_item_id: itemId, location_id: locationId })
-      available[l.variant_id] = Number(level?.stocked_quantity ?? 0) - Number(level?.reserved_quantity ?? 0)
+      const levels = await readStockLevels(scope, itemId)
+      const locationId = pickSaleLocation(levels, l.quantity)
+      const level = levels.find((x) => x.location_id === locationId)
+      locationOf[l.variant_id] = locationId
+      available[l.variant_id] = level ? availableAt(level) : 0
     }
     // The plan is fixed on the FIRST attempt and stored. Stock is held with an inventory
     // RESERVATION per order line item — exactly how an online order holds its stock — and
@@ -213,6 +217,7 @@ async function takeStockOnce(
     for (const p of plan) {
       const itemId = itemOf[p.variant_id]
       const lineItemId = lineOf.get(p.variant_id)
+      const locationId = locationOf[p.variant_id]
       if (!itemId || !locationId || !lineItemId || p.decrement <= 0) continue
       const [held] = await inventory.listReservationItems({ line_item_id: lineItemId }, { take: 1 })
       if (held) continue

@@ -19,7 +19,7 @@
  *    A relative stocked decrement composes with a concurrent Miyagi reservation
  *    (which changes `reserved`, a different field); an absolute available-set would
  *    clobber that reservation and leave stock too high. The decrement is capped at
- *    the current available (`safeDecrement`) so available never goes negative.
+ *    the current available (`planTake`) so available never goes negative.
  *
  * NOTE (scope): the linkage is per-product and these marketplace goods are
  * single-variant, so decrementing the linked variant's stock is the product's
@@ -28,11 +28,12 @@
 
 import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import type MercadolibreModuleService from '../modules/mercadolibre/service'
-import { decideMlOrderApply, safeDecrement } from '../modules/mercadolibre/sync-utils'
-import { getVariantInventoryItemId, resolveStockLocationId } from '../api/store/_utils/inventory'
+import { decideMlOrderApply } from '../modules/mercadolibre/sync-utils'
+import { getVariantInventoryItemId, readStockLevels } from '../api/store/_utils/inventory'
 import { materializeMlOrder } from './ml-order-materialize'
 import { notifySellerOfMlOrderEvent } from './ml-notify-seller'
 import { appendOrderLedger } from './profit-ledger-write'
+import { planTake } from './stock-plan'
 import type { MlOrder } from '../modules/mercadolibre/client'
 import { isMxSeller } from './ml-market-guard'
 
@@ -44,7 +45,7 @@ export type ApplyResult = 'applied' | 'skipped'
 /**
  * Decrement a linked product's physical stock by an ML sale (relative,
  * reservation-safe). Returns the units decremented, or **null** when the inventory
- * item / stock location couldn't be resolved (a transient/config gap) — the caller
+ * item couldn't be resolved (a transient/config gap) — the caller
  * must NOT mark the order applied in that case, so the reconcile poll retries it
  * rather than permanently losing the decrement (which would overstate stock).
  */
@@ -74,21 +75,14 @@ async function decrementProductStock(
   if (!vId) return null // unresolved → retry, don't mark applied
   const inventoryItemId = await getVariantInventoryItemId(scope, vId)
   if (!inventoryItemId) return null
-  // Mercado Libre integration is MX-only; never let this legacy rail guess a
-  // location from database ordering.
-  const locationId = await resolveStockLocationId(scope, 'mx')
-  if (!locationId) return null
-
   const inventoryService = scope.resolve(Modules.INVENTORY)
-  const [level] = await inventoryService.listInventoryLevels({
-    inventory_item_id: inventoryItemId,
-    location_id: locationId,
-  })
-  // Resolved: a decrement capped at available (0 if already sold out on our side) is
-  // still "done" — the shortfall vs soldQty is a real cross-channel discrepancy, not
-  // something a retry can fix — so we return a number (≥ 0) and the caller marks it.
-  const decrement = safeDecrement(Number(level?.stocked_quantity ?? 0), Number(level?.reserved_quantity ?? 0), qty)
-  if (decrement > 0) await inventoryService.adjustInventory(inventoryItemId, locationId, -decrement)
+  // Units leave the shelf that can cover the sale. Capped at what is available (0 if already sold out on our side): the
+  // shortfall is a real cross-channel discrepancy a retry cannot fix, so it still counts as done (a number ≥ 0).
+  let decrement = 0
+  for (const take of planTake(await readStockLevels(scope, inventoryItemId), qty)) {
+    await inventoryService.adjustInventory(inventoryItemId, take.location_id, -take.quantity)
+    decrement += take.quantity
+  }
   return decrement
 }
 

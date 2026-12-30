@@ -26,7 +26,7 @@ import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import { createWorkflow, WorkflowResponse } from '@medusajs/framework/workflows-sdk'
 import { cancelOrdersStep } from '@medusajs/medusa/core-flows'
 import type MercadolibreModuleService from '../modules/mercadolibre/service'
-import { getVariantInventoryItemId, resolveStockLocationId } from '../api/store/_utils/inventory'
+import { ensureInventoryLevel, getVariantInventoryItemId, resolveShopStockLocationId } from '../api/store/_utils/inventory'
 import { isMxSeller } from './ml-market-guard'
 
 type Scope = { resolve: (key: string) => any }
@@ -88,10 +88,11 @@ export async function applyMlOrderCancel(
         if (!variantId) return 'skipped'
         const inventoryItemId = await getVariantInventoryItemId(scope, variantId)
         if (!inventoryItemId) return 'skipped'
-        const locationId = await resolveStockLocationId(scope, 'mx')
+        const locationId = await resolveShopStockLocationId(scope, (link as { seller_id: string }).seller_id, 'mx')
         if (!locationId) return 'skipped'
 
         const inventoryService = scope.resolve(Modules.INVENTORY)
+        await ensureInventoryLevel(scope, inventoryItemId, locationId, 0)
         await inventoryService.adjustInventory(inventoryItemId, locationId, restockQty)
       }
 

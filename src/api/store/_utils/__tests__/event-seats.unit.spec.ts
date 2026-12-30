@@ -23,7 +23,7 @@ jest.mock('../../../../lib/flags', () => ({ isEnabled: jest.fn(async () => false
 // Keep the REAL predicate + validator; stub only the I/O around them.
 jest.mock('../inventory', () => ({
   ...jest.requireActual('../inventory'),
-  resolveStockLocationId: jest.fn(async () => 'sloc_mx'),
+  resolveShopStockLocationId: jest.fn(async () => 'sloc_mx'),
   provisionVariantInventory: jest.fn(async (_scope, input) => {
     writes.push({ kind: 'provision-inventory', input })
     return { ok: true }

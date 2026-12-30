@@ -17,7 +17,7 @@
  */
 
 import { listOwnSellers, type OwnSeller } from '../../../lib/own-sellers'
-import { MedusaRequest } from '@medusajs/framework/http'
+import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { Modules, ContainerRegistrationKeys } from '@medusajs/framework/utils'
 import { SELLER_MODULE } from '../../../modules/seller'
 import SellerModuleService from '../../../modules/seller/service'
@@ -212,4 +212,16 @@ export async function resolveSeller(
   const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) return null
   return { sellerId: seller.id, sellerName: seller.name, sellerClerkUserId: clerkUserId }
+}
+
+/** The caller's shop, or `null` after answering 401 (not signed in) or 404 (no shop). */
+export async function requireOwnSeller(req: MedusaRequest, res: MedusaResponse) {
+  const clerkUserId = extractClerkUserId(req)
+  if (!clerkUserId) {
+    res.status(401).json({ message: 'Authentication required' })
+    return null
+  }
+  const seller = await findOwnSeller(req, clerkUserId)
+  if (!seller) res.status(404).json({ message: 'No seller profile found.' })
+  return seller ?? null
 }

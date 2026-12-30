@@ -21,7 +21,7 @@ jest.mock('../../../../lib/flags', () => ({
 
 jest.mock('../inventory', () => ({
   isStockableListingType: jest.fn(() => true),
-  resolveStockLocationId: jest.fn(async (_scope, market) =>
+  resolveShopStockLocationId: jest.fn(async (_scope, _seller, market) =>
     market === 'us' ? 'sloc_us' : 'sloc_mx'),
   provisionVariantInventory: jest.fn(async (_scope, input) => {
     writes.push({ kind: 'provision-inventory', input })
