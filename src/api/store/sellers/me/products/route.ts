@@ -1,7 +1,5 @@
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
-import { SELLER_MODULE } from '../../../../../modules/seller'
-import SellerModuleService from '../../../../../modules/seller/service'
-import { extractClerkUserId } from '../../../_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller } from '../../../_utils/clerk-auth'
 import { createSellerProduct, type CreateProductBody } from '../../../_utils/seller-product-create'
 import { querySellerCatalog, type CatalogFilterParams } from '../../../_utils/seller-catalog-query'
 import { deriveChannelMembership } from '../../../_utils/market-read'
@@ -39,8 +37,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     return res.status(401).json({ message: 'Authentication required' })
   }
 
-  const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) {
     return res.status(404).json({ message: 'Seller profile not found' })
   }
@@ -112,9 +109,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     return res.status(401).json({ message: 'Authentication required' })
   }
 
-  const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
 
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) {
     return res.status(404).json({ message: 'Seller profile not found. Create one first via POST /store/sellers/me' })
   }

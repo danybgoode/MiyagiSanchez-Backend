@@ -43,11 +43,9 @@ import {
   recordVerifiedClerkIdentity,
   verifyClerkJwt,
 } from './store/_utils/clerk-verify'
-import { extractClerkUserId } from './store/_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller } from './store/_utils/clerk-auth'
 import { decidePortalGate } from './store/_utils/seller-portal-gate'
-import { SELLER_MODULE } from '../modules/seller'
 import { refuseCounterCartMutation } from './store/_utils/counter-cart-lock'
-import type SellerModuleService from '../modules/seller/service'
 
 /**
  * Every Store API prefix whose routes read a caller's identity out of a Clerk JWT.
@@ -126,8 +124,7 @@ export async function gateSellerPortalWrites(
   // TypeScript error, not a silent grant of the write this gate exists to refuse.
   let seller: { status?: unknown } | null | 'unavailable'
   try {
-    const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-    const [row] = await sellerService.listSellers({ clerk_user_id: clerkUserId } as never, { take: 1 })
+    const row = await findOwnSeller(req, clerkUserId)
     seller = (row as { status?: unknown } | undefined) ?? null
   } catch (e) {
     // FAIL CLOSED. An earlier revision called next() here, reasoning that a gate

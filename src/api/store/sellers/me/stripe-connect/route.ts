@@ -22,7 +22,7 @@ import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { Modules } from '@medusajs/framework/utils'
 import { SELLER_MODULE } from '../../../../../modules/seller'
 import SellerModuleService from '../../../../../modules/seller/service'
-import { extractClerkUserId } from '../../../_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller } from '../../../_utils/clerk-auth'
 import { projectStripeV2Account } from '../../../../../lib/stripe-account-projection'
 import {
   mergeStripeSettings,
@@ -76,7 +76,7 @@ async function resolveSeller(req: MedusaRequest): Promise<ResolvedSeller> {
   const clerkUserId = extractClerkUserId(req)
   if (!clerkUserId) return { error: { status: 401, message: 'Unauthorized' } }
   const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId } as never, { take: 1 })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) return { error: { status: 404, message: 'No shop for this account.' } }
   return { seller, sellerService }
 }

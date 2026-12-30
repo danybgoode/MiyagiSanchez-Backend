@@ -1,6 +1,7 @@
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { SELLER_MODULE } from '../../../../modules/seller'
 import type SellerModuleService from '../../../../modules/seller/service'
+import { listOwnSellers } from '../../../../lib/own-sellers'
 import { supabaseRead } from '../../_utils/supabase-read'
 import { bearerToken, verifyClerkJwt } from '../../_utils/clerk-verify'
 import { resolveSellerProductMetadataRecords } from '../../_utils/seller-catalog-query'
@@ -280,7 +281,7 @@ async function readSeller(
   clerkUserId: string,
 ): Promise<SellerRow | null> {
   try {
-    const sellers = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+    const sellers = await listOwnSellers(sellerService, clerkUserId)
     const seller = sellers?.[0]
     return seller ? { id: seller.id, name: seller.name } : null
   } catch (e) {

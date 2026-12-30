@@ -8,7 +8,7 @@
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { SELLER_MODULE } from '../../../../../../modules/seller'
 import SellerModuleService from '../../../../../../modules/seller/service'
-import { extractClerkUserId } from '../../../../_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller } from '../../../../_utils/clerk-auth'
 import {
   resolvePromotionService,
   updateSellerCoupon,
@@ -28,7 +28,7 @@ async function loadOwnedSeller(req: MedusaRequest, res: MedusaResponse, couponId
     return null
   }
   const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) {
     res.status(404).json({ message: 'No seller profile found.' })
     return null

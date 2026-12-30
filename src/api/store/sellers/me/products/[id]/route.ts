@@ -1,9 +1,7 @@
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { Modules } from '@medusajs/framework/utils'
 import { IProductModuleService } from '@medusajs/framework/types'
-import { SELLER_MODULE } from '../../../../../../modules/seller'
-import SellerModuleService from '../../../../../../modules/seller/service'
-import { extractClerkUserId } from '../../../../_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller } from '../../../../_utils/clerk-auth'
 import { updateSellerProduct, type SellerProductUpdateBody } from '../../../../_utils/seller-product-update'
 import { resolveSellerProductIds } from '../../../../_utils/seller-catalog-query'
 import { isSeatedEvent } from '../../../../_utils/inventory'
@@ -12,8 +10,7 @@ async function resolveOwnership(req: MedusaRequest, productId: string) {
   const clerkUserId = extractClerkUserId(req) ?? (req as any).auth_context?.actor_id
   if (!clerkUserId) return { seller: null, error: 'Authentication required', status: 401 }
 
-  const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) return { seller: null, error: 'Seller not found', status: 404 }
 
   // Shares resolveSellerProductIds() with the bulk-apply routes' ownership

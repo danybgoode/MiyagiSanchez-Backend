@@ -16,6 +16,7 @@
  * gets `null` and denies, and `clerk-verify` logs the matcher gap.
  */
 
+import { listOwnSellers, type OwnSeller } from '../../../lib/own-sellers'
 import { MedusaRequest } from '@medusajs/framework/http'
 import { Modules, ContainerRegistrationKeys } from '@medusajs/framework/utils'
 import { SELLER_MODULE } from '../../../modules/seller'
@@ -169,6 +170,32 @@ export async function resolveOrCreateBuyerCustomer(
   }
 }
 
+/** The header a storefront sends to say which of the owner's shops this device is working in: a seller id. */
+export const ACTIVE_SHOP_HEADER = 'x-miyagi-shop'
+
+export { listOwnSellers }
+
+/**
+ * The shop this request works in. One person may own several (one-login-several-shops): the header picks one, and
+ * only ever among shops they own, so naming someone else's shop changes nothing. No header, or one that matches
+ * none of theirs (another account's leftover on a shared device): their first shop, which is the only one for
+ * almost everybody.
+ *
+ * 🚨 Never look a shop up by `clerk_user_id` yourself: with two shops the answer is whichever row comes first.
+ */
+export async function findOwnSeller(
+  req: Pick<MedusaRequest, 'scope' | 'headers'>,
+  clerkUserId: string,
+): Promise<OwnSeller | undefined> {
+  return pickOwnSeller(req, await listOwnSellers(req.scope.resolve(SELLER_MODULE), clerkUserId))
+}
+
+/** `findOwnSeller` for a caller that already read the list. */
+export function pickOwnSeller(req: Pick<MedusaRequest, 'headers'>, own: OwnSeller[]): OwnSeller | undefined {
+  const asked = req.headers?.[ACTIVE_SHOP_HEADER]
+  return own.find((s) => s.id === asked) ?? own[0]
+}
+
 /**
  * Finds the Seller record for the authenticated Clerk user. Returns null if not found.
  *
@@ -182,8 +209,7 @@ export async function resolveSeller(
 ): Promise<{ sellerId: string; sellerName: string; sellerClerkUserId: string } | null> {
   const clerkUserId = extractClerkUserId(req)
   if (!clerkUserId) return null
-  const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) return null
   return { sellerId: seller.id, sellerName: seller.name, sellerClerkUserId: clerkUserId }
 }

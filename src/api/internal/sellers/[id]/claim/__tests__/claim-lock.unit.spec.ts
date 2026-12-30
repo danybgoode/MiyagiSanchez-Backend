@@ -30,11 +30,11 @@ describe('shop claim ownership serialization', () => {
           return { ...seller }
         },
       }
-      let tail: Promise<unknown> = Promise.resolve()
+      const tails = new Map<string, Promise<unknown>>()
       const locking = {
-        execute: <T>(_key: string, fn: () => Promise<T>): Promise<T> => {
-          const task = tail.then(fn)
-          tail = task.then(() => undefined, () => undefined)
+        execute: <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+          const task = (tails.get(key) ?? Promise.resolve()).then(fn)
+          tails.set(key, task.then(() => undefined, () => undefined))
           return task
         },
       }

@@ -2,7 +2,7 @@ import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 import { Modules } from '@medusajs/framework/utils'
 import { SELLER_MODULE } from '../../../../modules/seller'
 import SellerModuleService from '../../../../modules/seller/service'
-import { extractClerkUserId } from '../../_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller, listOwnSellers, pickOwnSeller } from '../../_utils/clerk-auth'
 import {
   SELLER_OPERATING_MARKET_KEY,
   planSellerCreationMarket,
@@ -54,13 +54,15 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   }
 
   const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const own = await listOwnSellers(sellerService, clerkUserId)
+  const seller = pickOwnSeller(req, own)
 
   if (!seller) {
     return res.status(404).json({ message: 'No seller profile found. POST to create one.' })
   }
 
-  res.json({ seller })
+  // `shops` feeds the panel's shop switcher; one entry for almost everybody.
+  res.json({ seller, shops: own.map(({ id, slug, name, logo_url }) => ({ id, slug, name, logo_url })) })
 }
 
 // POST /store/sellers/me — create seller profile on first onboarding
@@ -84,7 +86,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   // identity; without serialization two instances can both observe no seller.
   // Idempotent only for the same market. A retry asking to move an existing shop
   // across countries is a conflict, not a successful-looking no-op.
-  const [existing] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const existing = await findOwnSeller(req, clerkUserId)
   const marketPlan = planSellerCreationMarket(existing ?? null, body.operating_market)
   if (marketPlan.status === 'invalid') {
     return res.status(422).json({ message: marketPlan.message })
@@ -160,7 +162,7 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
   }
 
   const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) {
     return res.status(404).json({ message: 'Seller not found' })
   }
