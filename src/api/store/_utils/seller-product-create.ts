@@ -18,7 +18,7 @@ import { SELLER_MODULE } from '../../../modules/seller'
 import {
   isStockableListingType,
   validateSeatQuantity,
-  resolveStockLocationId,
+  resolveShopStockLocationId,
   provisionVariantInventory,
 } from './inventory'
 import { resolveDefaultShippingProfileId } from './fulfillment'
@@ -348,7 +348,7 @@ export async function createSellerProduct(
   }
   const quantity = Math.max(0, Math.floor(body.quantity ?? 1))
   const inventoryLocationId = manageInventory
-    ? await resolveStockLocationId(scope, sellerMarket)
+    ? await resolveShopStockLocationId(scope, sellerId, sellerMarket)
     : undefined
   if (manageInventory && !inventoryLocationId) {
     return {

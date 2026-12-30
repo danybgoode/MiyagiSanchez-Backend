@@ -41,6 +41,8 @@ function fakeScope() {
     resolve: (key: string) => {
       if (key === 'remoteQuery') return async () => []
       return {
+        // The shop has no location of its own, so its market's shared one decides.
+        graph: async () => ({ data: [] }),
         listSellers: async () => [SELLER],
         retrieveProduct: async () => ({ id: 'prod_1', variants: [] }),
         listProducts: async () => [{ id: 'prod_1', variants: [] }],

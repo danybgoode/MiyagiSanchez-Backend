@@ -23,17 +23,15 @@ import {
   isStockableListingType,
   validateSeatQuantity,
   ensureSalesChannelLocationLink,
-  resolveStockLocationId,
+  resolveShopStockLocationId,
   setVariantAvailableQuantity,
-  getProductAvailableQuantity,
   provisionVariantInventory,
 } from './inventory'
+import { pushProductStockToMl } from '../../../lib/ml-stock-push'
 import { generateSku, buildVariantComboKey, validateOptionDimensions } from './seller-product-create'
 import { resolveDeliveryModeForWrite } from './delivery-catalog'
 import { validateTierLadder, isRealTierLadder, type PriceTier } from '../../../lib/price-tiers'
 import { isEnabled } from '../../../lib/flags'
-import { MERCADOLIBRE_MODULE } from '../../../modules/mercadolibre'
-import MercadolibreModuleService from '../../../modules/mercadolibre/service'
 import { splitCategories } from './category-split'
 import { resolveOwnedCollectionIds } from './seller-collections'
 import { SELLER_MODULE } from '../../../modules/seller'
@@ -392,7 +390,7 @@ export async function updateSellerProduct(
     }
     try {
       sellerMarketForWrite = requireSellerOperatingMarket(sellerForMarket)
-      inventoryLocationForWrite = await resolveStockLocationId(scope, sellerMarketForWrite)
+      inventoryLocationForWrite = await resolveShopStockLocationId(scope, seller.id, sellerMarketForWrite)
     } catch (e) {
       return { ok: false, status: 422, message: (e as Error).message }
     }
@@ -1053,15 +1051,7 @@ export async function updateSellerProduct(
         // the single edited variant's quantity, so a multi-variant product doesn't
         // understate ML stock. Best-effort + flag-gated; the per-seller enable +
         // linkage + idempotency + rate-limit deferral all live inside pushStockToMl.
-        try {
-          if (await isEnabled('ml.sync_enabled')) {
-            const ml = scope.resolve(MERCADOLIBRE_MODULE) as MercadolibreModuleService
-            const available = await getProductAvailableQuantity(scope, id)
-            if (available != null) await ml.pushStockToMl({ productId: id, availableQuantity: available })
-          }
-        } catch (e) {
-          console.error('[updateSellerProduct] ML stock push failed', id, e)
-        }
+        await pushProductStockToMl(scope, id)
       } else {
         console.error('[updateSellerProduct] no stock location for quantity update', { id })
       }

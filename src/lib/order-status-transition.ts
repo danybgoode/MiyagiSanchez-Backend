@@ -20,7 +20,7 @@ import {
   createOrderShipmentWorkflow,
   markOrderFulfillmentAsDeliveredWorkflow,
 } from '@medusajs/medusa/core-flows'
-import { resolveShippingOptionIds, resolveStockLocationId } from '../api/store/_utils/fulfillment'
+import { resolveShippingOptionIds, resolveOrderLocationId } from '../api/store/_utils/fulfillment'
 
 export const LIFECYCLE_STATES = new Set(['processing', 'shipped', 'in_transit', 'delivered', 'completed'])
 
@@ -233,7 +233,7 @@ async function runFulfillWorkflow({
 
   const [optionIds, locationId] = await Promise.all([
     resolveShippingOptionIds(scope as any),
-    resolveStockLocationId(scope as any),
+    resolveOrderLocationId(scope as any, (order.items as any[]) ?? []),
   ])
 
   const shippingOptionId = optionIds[optionKey]

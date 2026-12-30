@@ -104,10 +104,10 @@ const FLAG_CATALOG_DEFINITIONS = {
     description:
       'Sincronización de inventario con Mercado Libre en ambos sentidos. Actívala para mantener el stock igual en los dos lados automáticamente; apágala para detener la sincronización al instante si algo sale mal. Por seguridad, empieza apagada.',
     owners: [
-      'src/api/store/_utils/seller-product-update.ts',
       'src/api/webhooks/mercadolibre/route.ts',
       'src/jobs/reconcile-ml-inventory.ts',
       'src/jobs/reconcile-ml-order-status.ts',
+      'src/lib/ml-stock-push.ts',
       'src/subscribers/ml-inventory-sync.ts',
     ],
   },

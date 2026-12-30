@@ -20,20 +20,6 @@ export function clampAvailable(n: number | null | undefined): number {
 }
 
 /**
- * How many units to actually remove from `stocked` for an ML sale of `soldQty`,
- * given the current `stocked`/`reserved` (US-11). It's the sold qty, capped at the
- * current **available** (`stocked − reserved`) so the relative decrement never
- * drives available below 0 and always honors Medusa's own reservations. This is
- * the exact clamp `decrementProductStock` applies — proving it here proves the
- * runtime primitive (not just a mirror). Under-decrement (sold > available) is the
- * safe direction; the drift alert surfaces the residual cross-channel oversell.
- */
-export function safeDecrement(stocked: number, reserved: number, soldQty: number): number {
-  const available = Math.max(0, clampAvailable(stocked) - clampAvailable(reserved))
-  return Math.min(clampAvailable(soldQty), available)
-}
-
-/**
  * Outbound idempotency (US-10): only mirror Medusa's available to ML when the
  * value changed since the last successful push. Pushing the current absolute
  * value means a burst collapses to the latest value and a retried trigger is a
@@ -209,7 +195,7 @@ export function isMlCancelledStatus(mlOrderStatus: string | null | undefined): b
  * replay-safe, never a crash on an edge state). `restockQty` is always the
  * row's own `inventory_delta` — what THIS decrement actually removed, not ML's
  * sold qty — so a restock can never put back more than was ever taken out (the
- * same asymmetric-safety reasoning as `safeDecrement`).
+ * same asymmetric-safety reasoning as `planTake`).
  *
  * A row already fulfilled to `shipped` or beyond when ML reports a cancel is a
  * post-fulfillment return/mediation — genuinely different from a pre-ship

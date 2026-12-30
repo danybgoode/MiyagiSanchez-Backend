@@ -12,7 +12,7 @@ import { model } from '@medusajs/framework/utils'
  *
  * One row per (link, ML order): `inventory_delta` records what the stock
  * decrement actually was (audit — the delta may be less than sold qty if
- * available was already low, see `safeDecrement`); `medusa_order_id` is set only
+ * available was already low, see `planTake`); `medusa_order_id` is set only
  * when `ml.orders_enabled` was on at apply time (null under the flag-off path —
  * "today's behavior exactly"). Both the decrement and the order-materialization
  * write into this row inside the SAME Redis lock `applyMlOrderToLink` already

@@ -15,9 +15,11 @@ describe('inventory-writer population is closed over market admission', () => {
   const users = sources(ROOT)
     .filter((file) => {
       const source = readFileSync(file, 'utf8')
-      return source.includes('resolveStockLocationId')
-        && /from ['"][^'"]*inventory['"]/.test(source)
+      // Anything that chooses a place for stock, or changes a count or a reservation.
+      return /resolve(Shop)?StockLocationId\(|adjustInventory\(|createReservationItems\(|setLocationAvailable\(|updateInventoryLevels\(/.test(source)
         && !file.endsWith('/inventory.ts')
+        // Setup of the platform's own shipping options, which moves no stock.
+        && !file.endsWith('/fulfillment.ts')
     })
     .map((file) => relative(process.cwd(), file))
     .sort()
@@ -27,8 +29,8 @@ describe('inventory-writer population is closed over market admission', () => {
       'src/api/internal/backfill-inventory/route.ts',
       'src/api/store/_utils/seller-product-create.ts',
       'src/api/store/_utils/seller-product-update.ts',
+      'src/api/store/_utils/shop-locations.ts',
       'src/lib/in-person-sale-oversold.ts',
-      'src/lib/ml-fulfillment-apply.ts',
       'src/lib/ml-order-cancel-apply.ts',
       'src/lib/ml-sync-apply.ts',
     ])
@@ -47,7 +49,9 @@ describe('inventory-writer population is closed over market admission', () => {
     expect(apply).toMatch(/readSellerOperatingMarket\(seller\)\.market !== 'mx'/)
     expect(apply).toMatch(/IN_PERSON_MX_ONLY/)
     const oversold = readFileSync(join(process.cwd(), 'src/lib/in-person-sale-oversold.ts'), 'utf8')
-    expect(oversold).toMatch(/resolveStockLocationId\(scope, 'mx'\)/)
+    // It takes units only from where the product already has them, never from a market's location by name.
+    expect(oversold).toMatch(/pickSaleLocation\(/)
+    expect(oversold).not.toMatch(/resolveStockLocationId/)
   })
 
   it('keeps the repair backfill ownership-scoped with no Store-default fallback', () => {

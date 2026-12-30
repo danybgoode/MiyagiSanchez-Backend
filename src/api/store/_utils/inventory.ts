@@ -20,6 +20,8 @@ import {
   linkSalesChannelsToStockLocationWorkflow,
 } from '@medusajs/medusa/core-flows'
 import type { MarketCode } from '../../../lib/markets'
+import { planTotal, type StockLevel } from '../../../lib/stock-plan'
+import { SELLER_MODULE } from '../../../modules/seller'
 import {
   type MarketMedusaEnv,
   resolveStockLocationForMarket,
@@ -91,6 +93,42 @@ export async function resolveStockLocationId(
 ): Promise<string | undefined> {
   const resolution = resolveStockLocationForMarket(market, env)
   return resolution.status === 'resolved' ? resolution.id : undefined
+}
+
+/** A shop's own locations, oldest first. The first one is its MAIN location. */
+export async function listOwnLocationIds(scope: Scope, sellerId: string): Promise<string[]> {
+  const { data } = await scope.resolve(ContainerRegistrationKeys.QUERY).graph({
+    entity: SELLER_MODULE,
+    fields: ['id', 'stock_locations.id', 'stock_locations.created_at'],
+    filters: { id: sellerId },
+  })
+  const rows = ((data?.[0]?.stock_locations ?? []) as Array<{ id?: string; created_at?: string | Date } | null>)
+    .filter((l): l is { id: string; created_at: string | Date } => !!l?.id)
+  return rows
+    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id))
+    .map((l) => l.id)
+}
+
+/**
+ * Where a shop's new stock goes: its own main location, or its market's shared one while it has none.
+ * A failed read THROWS: falling back to the shared location would put a shop's stock where it does not look for it.
+ */
+export async function resolveShopStockLocationId(
+  scope: Scope,
+  sellerId: string,
+  market: MarketCode,
+): Promise<string | undefined> {
+  return (await listOwnLocationIds(scope, sellerId))[0] ?? resolveStockLocationId(scope, market)
+}
+
+/** Every stock level of one inventory item, wherever it is. */
+export async function readStockLevels(scope: Scope, inventoryItemId: string): Promise<StockLevel[]> {
+  const levels = await scope.resolve(Modules.INVENTORY).listInventoryLevels({ inventory_item_id: inventoryItemId }, { take: 1000 })
+  return (levels as any[]).map((l) => ({
+    location_id: l.location_id,
+    stocked: Number(l.stocked_quantity ?? 0),
+    reserved: Number(l.reserved_quantity ?? 0),
+  }))
 }
 
 /** Find the inventory item id auto-created for a managed variant. */
@@ -231,38 +269,37 @@ export async function ensureInventoryLevel(
   })
 }
 
+/** Make exactly `quantity` units buyable at one location. Reserved units (placed orders) are kept on top. */
+export async function setLocationAvailable(
+  scope: Scope,
+  inventoryItemId: string,
+  locationId: string,
+  quantity: number,
+): Promise<void> {
+  const level = (await readStockLevels(scope, inventoryItemId)).find((l) => l.location_id === locationId)
+  if (!level) return ensureInventoryLevel(scope, inventoryItemId, locationId, quantity)
+  await scope.resolve(Modules.INVENTORY).updateInventoryLevels([
+    { inventory_item_id: inventoryItemId, location_id: locationId, stocked_quantity: quantity + level.reserved },
+  ])
+}
+
 /**
- * Set a managed variant's *available* quantity at the location (seller-facing
- * "cantidad disponible"). available = stocked − reserved, so to make exactly
- * `availableQuantity` units buyable we set stocked = availableQuantity + reserved.
- * This never clobbers in-flight reservations (pending/placed orders). Ensures the
- * inventory item + level exist first. Returns the resulting stocked/reserved.
+ * Set a managed variant's TOTAL available quantity (seller-facing "cantidad disponible"). With one location that is
+ * simply its count; with several, `planTotal` says which ones change. Never touches reserved units.
+ * Ensures the inventory item and the main location's level exist.
  */
 export async function setVariantAvailableQuantity(
   scope: Scope,
   variant: { id: string; sku?: string | null; title?: string | null },
-  locationId: string,
+  mainLocationId: string,
   availableQuantity: number
-): Promise<{ stocked: number; reserved: number }> {
-  const desired = Math.max(0, Math.floor(availableQuantity))
+): Promise<void> {
   const inventoryItemId = await ensureVariantInventoryItem(scope, variant)
-  const inventoryService = scope.resolve(Modules.INVENTORY)
-
-  const [level] = await inventoryService.listInventoryLevels({
-    inventory_item_id: inventoryItemId,
-    location_id: locationId,
-  })
-  const reserved = Number(level?.reserved_quantity ?? 0)
-  const stocked = desired + reserved
-
-  if (level) {
-    await inventoryService.updateInventoryLevels([
-      { inventory_item_id: inventoryItemId, location_id: locationId, stocked_quantity: stocked },
-    ])
-  } else {
-    await ensureInventoryLevel(scope, inventoryItemId, locationId, stocked)
+  const levels = await readStockLevels(scope, inventoryItemId)
+  if (levels.length === 0) return ensureInventoryLevel(scope, inventoryItemId, mainLocationId, Math.max(0, Math.floor(availableQuantity)))
+  for (const change of planTotal(levels, availableQuantity, mainLocationId)) {
+    await setLocationAvailable(scope, inventoryItemId, change.location_id, change.quantity)
   }
-  return { stocked, reserved }
 }
 
 /**

@@ -1,6 +1,6 @@
+import { planTake } from '../../../lib/stock-plan'
 import {
   clampAvailable,
-  safeDecrement,
   shouldPushStock,
   isSoldOrderStatus,
   decideMlOrderApply,
@@ -19,6 +19,10 @@ import { normalizeOrderItems } from '../client'
  * exactly-once per ML order id (US-11/12), the outbound mirror idempotency
  * (US-10), and the order → per-item quantity aggregation.
  */
+
+// The units a Mercado Libre sale takes from ONE location, through the planner the sync really uses.
+const safeDecrement = (stocked: number, reserved: number, sold: number) =>
+  planTake([{ location_id: 'a', stocked, reserved }], sold).reduce((sum, t) => sum + t.quantity, 0)
 
 describe('clampAvailable', () => {
   it('floors to a non-negative integer; null/NaN/negative → 0', () => {

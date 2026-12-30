@@ -166,10 +166,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       if (!hadItem) summary.items_created++
 
       const inventoryService = req.scope.resolve(Modules.INVENTORY)
-      const existingLevels = await inventoryService.listInventoryLevels({
-        inventory_item_id: inventoryItemId,
-        location_id: locationId,
-      })
+      // ANY level counts: a shop with its own location has none here, and adding one would invent stock.
+      const existingLevels = await inventoryService.listInventoryLevels({ inventory_item_id: inventoryItemId })
       if (existingLevels.length === 0) {
         await ensureInventoryLevel(req.scope, inventoryItemId, locationId, quantity)
         summary.levels_created++

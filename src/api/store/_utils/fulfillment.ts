@@ -9,6 +9,7 @@
  * deterministic without storing IDs in env vars.
  */
 
+import { fulfillmentLocation } from '../../../lib/stock-plan'
 import { Modules, ContainerRegistrationKeys } from '@medusajs/framework/utils'
 
 export const SHIPPING_OPTION_NAMES = {
@@ -67,7 +68,24 @@ export async function resolveDefaultShippingProfileId(
   return profile?.id ?? null
 }
 
-export async function resolveStockLocationId(
+/** The one place an order's units are reserved, or `undefined` for Medusa to follow each reservation (see stock-plan). */
+export async function resolveOrderLocationId(
+  scope: { resolve: (key: string) => any },
+  items: ReadonlyArray<{ id: string }>,
+): Promise<string | undefined> {
+  if (!items.length) return undefined
+  try {
+    return fulfillmentLocation(await scope.resolve(Modules.INVENTORY)
+      .listReservationItems({ line_item_id: items.map((i) => i.id) }, { take: 1000 }))
+  } catch (e) {
+    // A label may already be paid for. Without a name, Medusa follows the reservations by itself.
+    console.error('[fulfillment] could not read where the order is reserved:', e)
+    return undefined
+  }
+}
+
+/** Setup only: the location the platform's shipping options hang from. Never where an order ships from. */
+async function resolveStockLocationId(
   scope: { resolve: (key: string) => any },
 ): Promise<string | null> {
   const stockLocationService = scope.resolve(Modules.STOCK_LOCATION) as any

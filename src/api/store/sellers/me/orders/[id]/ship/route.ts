@@ -25,7 +25,7 @@ import {
   createOrderShipmentWorkflow,
 } from '@medusajs/medusa/core-flows'
 import { resolveSeller } from '../../../../../_utils/clerk-auth'
-import { resolveShippingOptionIds, resolveStockLocationId } from '../../../../../_utils/fulfillment'
+import { resolveShippingOptionIds, resolveOrderLocationId } from '../../../../../_utils/fulfillment'
 import {
   resolveSellerProductIds,
   sellerOwnsEveryOrderItem,
@@ -194,7 +194,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   // without calling Envia a second time.
   const [optionIds, locationId] = await Promise.all([
     resolveShippingOptionIds(req.scope),
-    resolveStockLocationId(req.scope),
+    resolveOrderLocationId(req.scope, items),
   ])
   const shippingOptionId = optionIds.shipping
 

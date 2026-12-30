@@ -31,8 +31,7 @@ import {
   createOrderShipmentWorkflow,
   markOrderFulfillmentAsDeliveredWorkflow,
 } from '@medusajs/medusa/core-flows'
-import { resolveShippingOptionIds } from '../api/store/_utils/fulfillment'
-import { resolveStockLocationId } from '../api/store/_utils/inventory'
+import { resolveShippingOptionIds, resolveOrderLocationId } from '../api/store/_utils/fulfillment'
 import type { MlFulfillmentTransition } from '../modules/mercadolibre/sync-utils'
 import { isMxSeller } from './ml-market-guard'
 
@@ -55,7 +54,7 @@ export async function applyMlFulfillmentTransition(
     if (!fulfillmentId) {
       const [optionIds, locationId] = await Promise.all([
         resolveShippingOptionIds(scope as never),
-        resolveStockLocationId(scope as never, 'mx'),
+        resolveOrderLocationId(scope as never, args.items),
       ])
       const shippingOptionId = optionIds.coord
       if (!shippingOptionId || args.items.length === 0) return { applied: false } // config/data gap → retry next pass
