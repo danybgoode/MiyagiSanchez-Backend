@@ -7,8 +7,8 @@ describe('seller creation idempotency claims', () => {
     const post = source.slice(source.indexOf('export async function POST'), source.indexOf('// PATCH'))
     expect(post).toMatch(/Modules\.LOCKING/)
     expect(post).toMatch(/seller-self-create:\$\{clerkUserId\}/)
-    expect(post.indexOf('locking.execute')).toBeLessThan(post.indexOf('listSellers({ clerk_user_id: clerkUserId })'))
-    expect(post.indexOf('listSellers({ clerk_user_id: clerkUserId })')).toBeLessThan(post.indexOf('createSellers'))
+    expect(post.indexOf('locking.execute')).toBeLessThan(post.indexOf('findOwnSeller(req, clerkUserId)'))
+    expect(post.indexOf('findOwnSeller(req, clerkUserId)')).toBeLessThan(post.indexOf('createSellers'))
   })
 
   it('hashes, serializes, and re-reads importer source provenance', () => {

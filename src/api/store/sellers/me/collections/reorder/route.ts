@@ -4,17 +4,14 @@
  */
 
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
-import { SELLER_MODULE } from '../../../../../../modules/seller'
-import SellerModuleService from '../../../../../../modules/seller/service'
-import { extractClerkUserId } from '../../../../_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller } from '../../../../_utils/clerk-auth'
 import { reorderSellerCollections } from '../../../../_utils/seller-collections'
 
 export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
   const clerkUserId = extractClerkUserId(req)
   if (!clerkUserId) return res.status(401).json({ message: 'Authentication required' })
 
-  const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) return res.status(404).json({ message: 'No seller profile found.' })
 
   const body = (req.body ?? {}) as { order?: unknown }

@@ -1,7 +1,5 @@
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
-import { SELLER_MODULE } from '../../../../../../modules/seller'
-import SellerModuleService from '../../../../../../modules/seller/service'
-import { extractClerkUserId } from '../../../../_utils/clerk-auth'
+import { extractClerkUserId, findOwnSeller } from '../../../../_utils/clerk-auth'
 import { querySellerCatalog, type CatalogFilterParams } from '../../../../_utils/seller-catalog-query'
 import { computeBulkDiff, MAX_BULK_ITEMS, type BulkActionPayload } from '../../../../_utils/catalog-bulk'
 import { isEnabled } from '../../../../../../lib/flags'
@@ -30,8 +28,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     return res.status(423).json({ message: 'Esta función aún no está disponible.' })
   }
 
-  const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
-  const [seller] = await sellerService.listSellers({ clerk_user_id: clerkUserId })
+  const seller = await findOwnSeller(req, clerkUserId)
   if (!seller) return res.status(404).json({ message: 'Seller profile not found' })
 
   const body = req.body as BulkStageBody

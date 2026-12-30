@@ -8,8 +8,11 @@
  *   POST /internal/sellers/:id/claim   body: { clerk_user_id }
  *
  * Semantics: sets clerk_user_id iff currently NULL. Idempotent when already
- * claimed by the same user (200); 409 when owned by another user or when the
- * claimer already owns a different seller (clerk_user_id is unique).
+ * claimed by the same user (200); 409 when owned by another user, or when the
+ * claimer already owns a different shop and `additional: true` was not sent.
+ *
+ * `additional` is how the platform gives one person a second shop on the same login. No public
+ * claim link sends it, so a buyer following a link still gets one shop.
  *
  * Auth: x-internal-secret must match MEDUSA_INTERNAL_SECRET.
  */
@@ -30,7 +33,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   if (unauthorized(req)) return res.status(401).json({ message: 'Unauthorized' })
 
   const { id } = req.params
-  const body = req.body as { clerk_user_id?: string }
+  const body = req.body as { clerk_user_id?: string; additional?: boolean }
   const clerkUserId = body.clerk_user_id?.trim()
   if (!clerkUserId) {
     return res.status(400).json({ message: 'clerk_user_id is required' })
@@ -43,8 +46,9 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   try {
     // The old read-then-write let two different invited contacts both see an
     // unclaimed shop. Serialize by seller, then re-read INSIDE the shared lock.
-    // The unique clerk_user_id index still guards two shops claimed by one user.
-    return await locking.execute(`seller-claim:${id}`, async () => {
+    // The inner lock is the one self-serve creation takes (POST /store/sellers/me): `clerk_user_id` is no longer
+    // unique, so it is what stops one person getting two shops from two simultaneous requests.
+    return await locking.execute(`seller-claim:${id}`, () => locking.execute(`seller-self-create:${clerkUserId}`, async () => {
       const [seller] = await sellerService.listSellers({ id } as never, { take: 1 })
       if (!seller) return res.status(404).json({ message: 'Seller not found' })
 
@@ -60,10 +64,10 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
         return res.status(409).json({ message: 'Seller is not active' })
       }
 
-      const [alreadyOwns] = await sellerService.listSellers({ clerk_user_id: clerkUserId }, { take: 1 })
-      if (alreadyOwns) {
+      const [alreadyOwns] = await sellerService.listSellers({ clerk_user_id: clerkUserId }, { take: 1 }) // any shop at all: not a choice between them
+      if (alreadyOwns && body.additional !== true) {
         return res.status(409).json({
-          message: `User already owns seller '${alreadyOwns.slug}' — merging shops is not supported`,
+          message: `User already owns seller '${alreadyOwns.slug}' — send additional: true to give them another shop`,
         })
       }
 
@@ -73,7 +77,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
         source: 'claimed',
       })
       return res.json({ seller: updated, claimed: true, newly_claimed: true })
-    }, { timeout: 5 })
+    }, { timeout: 5 }), { timeout: 5 })
   } catch (error) {
     console.error('[seller claim] lock or transfer failed', error)
     return res.status(503).json({ message: 'Seller claim unavailable; retry safely' })

@@ -4,7 +4,8 @@ const Seller = model.define('seller', {
   id: model.id({ prefix: 'sel' }).primaryKey(),
   // Clerk user ID — the authenticated seller identity.
   // NULL = unclaimed (supply-imported) shop awaiting its real owner via the claim flow.
-  clerk_user_id: model.text().unique().nullable(),
+  // NOT unique: one person may own several shops. Read it through `findOwnSeller` (store/_utils/clerk-auth).
+  clerk_user_id: model.text().index('IDX_seller_clerk_user_id').nullable(),
   // URL slug for the storefront (/s/[slug])
   slug: model.text().unique(),
   name: model.text(),
