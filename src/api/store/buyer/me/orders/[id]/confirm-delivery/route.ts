@@ -13,6 +13,7 @@ import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import { capturePaymentWorkflow } from '@medusajs/medusa/core-flows'
 import { extractClerkUserId } from '../../../../../_utils/clerk-auth'
 import { logger } from '../../../../../../../lib/logger'
+import { buyerReceiptMetadata } from '../../../../../../../lib/buyer-receipt'
 
 async function resolveOrderForBuyer(req: MedusaRequest, orderId: string) {
   const clerkUserId = extractClerkUserId(req)
@@ -79,12 +80,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   }
 
   await orderService.updateOrders(orderId, {
-    metadata: {
-      ...meta,
-      delivery_confirmed_at: now,
-      delivery_confirmed_by: 'buyer',
-      ...(meta.escrow_mode ? { escrow_captured: true, escrow_captured_at: now } : {}),
-    },
+    metadata: buyerReceiptMetadata(meta, now),
   })
 
   return res.json({

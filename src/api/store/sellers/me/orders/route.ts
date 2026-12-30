@@ -397,6 +397,9 @@ export function normalizeMedusaOrder(
     // time (the payment method, then a refund sub-state, then fulfillment).
     payment_status: paymentStatus || null,
     payment_captured: hasCapturedFunds,
+    // Held payment (escrow): whether this order uses it, and whether the money was already released to the seller.
+    escrow_mode: !!metadata.escrow_mode,
+    escrow_captured: metadata.escrow_captured === true,
     // Durable manual-payment lifecycle (Sprint 1): the buyer's "Ya hice el pago"
     // persists here and survives reload; manual_payment_state is the shared vocabulary.
     buyer_reported_paid: buyerReportedPaid,
