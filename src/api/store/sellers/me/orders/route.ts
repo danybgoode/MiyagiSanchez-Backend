@@ -21,6 +21,7 @@ import {
 import { readRentalBooking, deriveRentalBookingState } from '../../../../../lib/rental-booking'
 import { deriveOrderLifecycleStatus } from '../../../../../lib/order-status-transition'
 import { orderSourceOf } from '../../../../../lib/profit-ledger'
+import { saleChannelOf } from '../../../../../lib/sale-channel'
 
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const sellerAuth = await resolveSeller(req)
@@ -334,6 +335,8 @@ export function normalizeMedusaOrder(
     id: order.id,
     status,
     source,
+    // Where it was sold, finer than `source`: marketplace, own domain, agent… null = the order does not say.
+    channel: saleChannelOf(metadata),
     tags,
     ml_order_id: source === 'mercadolibre' ? ((metadata.ml_order_id as string) ?? null) : null,
     ml_pack_id: source === 'mercadolibre' ? ((metadata.ml_pack_id as string) ?? null) : null,
