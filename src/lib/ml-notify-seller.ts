@@ -6,8 +6,7 @@
  * is already a first-class field there, and `ml_connection.seller_id`/
  * `product_ml_link.seller_id` already ARE that same Medusa `seller.id`.
  *
- * Calls the frontend the same way `jobs/reconcile-checkouts.ts` and
- * `jobs/sweepstakes-draw.ts` already do: `${SITE_URL}/api/...` with
+ * Calls the frontend the same way `jobs/reconcile-checkouts.ts` already does: `${SITE_URL}/api/...` with
  * `x-internal-secret: MEDUSA_INTERNAL_SECRET`. Never throws — a notification
  * failure must never break materialization/fulfillment/cancel, mirroring
  * `recordSyncEvent`'s own never-throw contract.
