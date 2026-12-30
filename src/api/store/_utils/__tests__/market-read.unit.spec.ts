@@ -186,7 +186,7 @@ describe('owned shop vs marketplace publication are INDEPENDENT', () => {
     // prevent, and it must fail a spec rather than a customer's shop.
     const routePath = join(process.cwd(), 'src/api/store/sellers/[slug]/products/route.ts')
     const source = readFileSync(routePath, 'utf8')
-    expect(source).toContain("filters: { status: 'published' }")
+    expect(source).toContain("filters: { id: linkedIds, status: 'published' }")
     expect(source).toContain('linkedIdSet.has(product.id)')
     expect(source).not.toMatch(/market-read|resolveMarketReadGate|sales_channels/)
   })
