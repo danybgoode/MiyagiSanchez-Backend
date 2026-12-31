@@ -38,6 +38,7 @@ import { inPersonSaleSuite } from './in-person-sale.suite'
 import { eventSeatsSuite } from './event-seats.suite'
 import { stockLocationsSuite } from './stock-locations.suite'
 import { buyerOrderSuite } from './buyer-order.suite'
+import { mixedPacksSuite } from './mixed-packs.suite'
 import { shippingQuoteCheckoutSuite } from './shipping-quote-checkout.suite'
 
 // Flags a suite forces for its own tests (cleared after each). Without Golden Frijoles in CI every
@@ -63,6 +64,9 @@ medusaIntegrationTestRunner({
     eventSeatsSuite(getContainer)
     // checkout-trust-hardening follow-up — a signed rate is the charged rate, route to route.
     shippingQuoteCheckoutSuite(getContainer, api, mockFlagOverrides)
+
+    // Twelve different pairs get the dozen price, and one pair never does.
+    mixedPacksSuite(getContainer, api, mockFlagOverrides)
 
     // Each shop's own stock locations: sold from, shipped from, and never mixed with another shop's.
     stockLocationsSuite(getContainer, api)

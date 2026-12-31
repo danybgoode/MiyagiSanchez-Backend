@@ -10,6 +10,7 @@
  * Body:
  *   listingId   string          Medusa product ID
  *   items?      string[]        Multiple listing IDs (bundle)
+ *   pieces?     { [listingId]: number }  How many of each; a listing missing here counts as one
  *   address     {
  *     name, phone, line1, line2,
  *     city, state, state_code, postal_code
@@ -27,6 +28,8 @@ import { correosGate } from '../../../../lib/correos-gate'
 import { quoteCorreosForPieces } from '../../../../lib/correos-tariff'
 import { resolveSellerProductIds } from '../../_utils/seller-catalog-query'
 import { shippingQuoteKey, signShippingRate } from '../../../../lib/shipping-quote-signature'
+import { mixGroupOf } from '../../../../lib/mixed-packs'
+import { boxFor, piecesPerProduct, planParcels, type ParcelLine } from '../../../../lib/parcels'
 
 const DEFAULT_CARRIERS = ['dhl', 'fedex', 'estafeta', 'ups', 'redpack', 'paquetexpress']
 
@@ -135,14 +138,17 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   const body = req.body as {
     listingId?: string
     items?: string[]
+    pieces?: Record<string, number>
     address?: IncomingAddress
   }
 
   const listingIds: string[] = body.items?.length
-    ? body.items
+    ? Array.from(new Set(body.items))
     : body.listingId
       ? [body.listingId]
       : []
+
+  const pieces = piecesPerProduct(listingIds, body.pieces)
 
   const remoteQuery = req.scope.resolve('remoteQuery') as any
   const sellerService: SellerModuleService = req.scope.resolve(SELLER_MODULE)
@@ -160,7 +166,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     try {
       const { data } = await remoteQuery.graph({
         entity: 'product',
-        fields: ['id', 'title', 'metadata', 'variants.metadata', 'variants.prices.*'],
+        fields: ['id', 'title', 'weight', 'metadata', 'variants.metadata', 'variants.prices.*'],
         filters: { id: listingIds },
       })
       products = data ?? []
@@ -248,7 +254,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     signature: signShippingRate(
       quoteKey,
       { rate_id: r.rateId, carrier: r.carrier, service: r.service, amount_cents: r.amountCents, currency: r.currency },
-      { productIds: listingIds, postalCode: body.address?.postal_code },
+      { productIds: listingIds, pieces, postalCode: body.address?.postal_code },
       nowMs,
     ),
   }))
@@ -267,7 +273,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   // individual piece was well within it).
   const itemWeightsGrams: number[] = []
 
-  const packages: EnviaPackage[] = shippable.map((p: any) => {
+  const lines: ParcelLine[] = shippable.map((p: any) => {
     const meta = (p.metadata ?? {}) as Record<string, unknown>
     // Number(...) tolerates a numeric-string metadata value the same way the
     // Envía `weight / 1000` arithmetic below already implicitly coerced it —
@@ -275,9 +281,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     // false in quoteCorreosForPieces and hid Correos with no error
     // (cross-review catch: Envía and Correos would have read the identical
     // stored value inconsistently).
-    const rawWeight = Number((meta.weight_grams as number | string | undefined) ?? pkgDefaults.weight_grams ?? 500)
+    const rawWeight = Number((meta.weight_grams as number | string | undefined) ?? p.weight ?? pkgDefaults.weight_grams ?? 500)
     const weightGrams = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 500
-    itemWeightsGrams.push(weightGrams)
     // Max price across all variants — a multi-variant (configurator) listing's
     // declared value should reflect its most expensive combination, not
     // whichever variant happens to be first. Excludes any variant flagged
@@ -294,14 +299,29 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
         typeof pr?.amount === 'number' && (max === undefined || pr.amount > max) ? pr.amount : max,
         undefined as number | undefined)
     return {
-      content: String(p.title ?? 'Producto').slice(0, 80),
-      weight: Math.max(0.1, weightGrams / 1000),
-      declaredValue: priceVariant ? Math.round(priceVariant / 100) : 0,
-      dimensions: {
-        length: Math.max(1, pkgDefaults.length_cm ?? 20),
-        width:  Math.max(1, pkgDefaults.width_cm  ?? 15),
-        height: Math.max(1, pkgDefaults.height_cm ?? 10),
-      },
+      title: String(p.title ?? 'Producto').slice(0, 80),
+      quantity: pieces.get(p.id) ?? 1,
+      weightGrams,
+      valueCents: priceVariant ?? 0,
+      group: mixGroupOf(p.metadata),
+    }
+  })
+
+  const usualGrams = Number(pkgDefaults.weight_grams) || 500
+  const packages: EnviaPackage[] = planParcels(lines).map((parcel) => {
+    // A mixed pack is one piece of mail; anything else is posted piece by piece.
+    if (parcel.mixed) itemWeightsGrams.push(parcel.weightGrams)
+    else for (let i = 0; i < parcel.pieces; i++) itemWeightsGrams.push(parcel.pieceGrams)
+    return {
+      content: parcel.title,
+      weight: Math.max(0.1, parcel.weightGrams / 1000),
+      declaredValue: Math.round(parcel.valueCents / 100),
+      // A single piece keeps the shop's usual box exactly as before.
+      dimensions: boxFor(
+        { length: pkgDefaults.length_cm ?? 20, width: pkgDefaults.width_cm ?? 15, height: pkgDefaults.height_cm ?? 10 },
+        parcel.pieces > 1 ? parcel.weightGrams : 0,
+        Math.max(usualGrams, parcel.pieceGrams),
+      ),
     }
   })
 

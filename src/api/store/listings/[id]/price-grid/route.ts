@@ -6,7 +6,7 @@ import {
   resolveMarketReadGate,
 } from '../../../_utils/market-read'
 import { MARKETS } from '../../../../../lib/markets'
-import { buildPriceGrid } from '../../../_utils/price-grid'
+import { buildPriceGrid, PRICE_GRID_FIELDS } from '../../../_utils/price-grid'
 
 /**
  * GET /store/listings/:id/price-grid — each buyable variant's quantity price
@@ -35,10 +35,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     fields: [
       'id', 'status', 'metadata',
       ...MARKETPLACE_CHANNEL_FIELDS,
-      'variants.id', 'variants.manage_inventory', 'variants.metadata',
-      'variants.options.value', 'variants.options.option.title',
-      'variants.prices.amount', 'variants.prices.currency_code',
-      'variants.prices.min_quantity', 'variants.prices.max_quantity',
+      ...PRICE_GRID_FIELDS,
     ],
     filters: { id, status: 'published' },
   })

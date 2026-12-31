@@ -3,7 +3,7 @@ import { SELLER_MODULE } from '../../../../../../../modules/seller'
 import SellerModuleService from '../../../../../../../modules/seller/service'
 import { MARKETS } from '../../../../../../../lib/markets'
 import { requireSellerOperatingMarket } from '../../../../../../../lib/seller-market'
-import { buildPriceGrid } from '../../../../../_utils/price-grid'
+import { buildPriceGrid, PRICE_GRID_FIELDS } from '../../../../../_utils/price-grid'
 import { isHiddenCatalogProduct } from '../../../../../_utils/support'
 import { resolveSellerProductIds } from '../../../../../_utils/seller-catalog-query'
 import { sellerRowEnforcement } from '../../../../../../../lib/seller-status'
@@ -34,10 +34,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     entity: 'product',
     fields: [
       'id', 'status', 'metadata',
-      'variants.id', 'variants.manage_inventory', 'variants.metadata',
-      'variants.options.value', 'variants.options.option.title',
-      'variants.prices.amount', 'variants.prices.currency_code',
-      'variants.prices.min_quantity', 'variants.prices.max_quantity',
+      ...PRICE_GRID_FIELDS,
     ],
     filters: { id, status: 'published' },
   })

@@ -116,7 +116,7 @@ export interface CreateProductBody {
 }
 
 const MAX_OPTION_DIMENSIONS = 3
-const MAX_VARIANT_COMBOS = 60
+export const MAX_VARIANT_COMBOS = 60
 
 /** Stable, sorted combo key so callers can address a specific variant's price. */
 export function buildVariantComboKey(combo: Record<string, string>): string {

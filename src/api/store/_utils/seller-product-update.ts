@@ -28,9 +28,10 @@ import {
   provisionVariantInventory,
 } from './inventory'
 import { pushProductStockToMl } from '../../../lib/ml-stock-push'
-import { generateSku, buildVariantComboKey, validateOptionDimensions } from './seller-product-create'
+import { generateSku, buildVariantComboKey, validateOptionDimensions, MAX_VARIANT_COMBOS } from './seller-product-create'
 import { resolveDeliveryModeForWrite } from './delivery-catalog'
 import { validateTierLadder, isRealTierLadder, type PriceTier } from '../../../lib/price-tiers'
+import { cleanMixGroupName } from '../../../lib/mixed-packs'
 import { isEnabled } from '../../../lib/flags'
 import { splitCategories } from './category-split'
 import { resolveOwnedCollectionIds } from './seller-collections'
@@ -99,6 +100,18 @@ export interface SellerProductUpdateBody {
    * sets `variant_tiers` keeps its flat `price_cents` price exactly as today.
    */
   variant_tiers?: PriceTier[]
+  /** Give `variant_tiers` to EVERY size and combination of the product instead of one `variant_id`. */
+  tiers_for_all?: boolean
+  /**
+   * Name of the group this product is mixed with (lib/mixed-packs.ts): pieces of every product with the same
+   * name count together toward its quantity price. Null or empty = sold on its own.
+   */
+  mix_group?: string | null
+  /**
+   * One more value of an existing option — a new size of something already on sale. Every new combination
+   * copies the price list of a combination it shares its other options with, and starts with no stock.
+   */
+  add_option_value?: { title: string; value: string }
   /**
    * Unit cost (COGS) in integer centavos MXN for the targeted variant
    * (`variant_id`, or the sole variant — same resolution as `price_cents`).
@@ -238,6 +251,75 @@ export type SellerProductUpdateResult =
   | { ok: true; images?: SellerProductImage[] }
   | { ok: false; status: number; message: string }
 
+/** A new size (or any option value) for a product already on sale. Existing sizes, prices and stock are not touched. */
+async function addOptionValue(
+  scope: MedusaRequest['scope'],
+  id: string,
+  raw: { title?: unknown; value?: unknown },
+  inventoryLocationId: string | undefined,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const value = typeof raw?.value === 'string' ? raw.value.trim().slice(0, 40) : ''
+  if (!value) return { ok: false, status: 422, message: 'Escribe la opción nueva, por ejemplo «Grande».' }
+  const { data: rows } = await scope.resolve('remoteQuery').graph({
+    entity: 'product',
+    fields: [
+      'id', 'options.id', 'options.title', 'options.values.value',
+      'variants.id', 'variants.manage_inventory', 'variants.allow_backorder', 'variants.options.value', 'variants.options.option.title',
+      'variants.prices.amount', 'variants.prices.currency_code', 'variants.prices.min_quantity', 'variants.prices.max_quantity',
+    ],
+    filters: { id },
+  })
+  const product = rows?.[0] as any
+  const option = ((product?.options ?? []) as any[]).find((o) => o.title === raw.title && o.title !== 'Default')
+  if (!option) return { ok: false, status: 422, message: 'Este producto no tiene esa opción.' }
+  const values = ((option.values ?? []) as any[]).map((v) => String(v.value))
+  if (values.some((v) => v.toLowerCase() === value.toLowerCase())) {
+    return { ok: false, status: 422, message: `«${value}» ya existe en ${option.title}.` }
+  }
+
+  const variants = ((product.variants ?? []) as any[]).map((v) => ({
+    ...v,
+    combo: Object.fromEntries(((v.options ?? []) as any[]).map((o) => [o.option?.title, o.value])) as Record<string, string>,
+  }))
+  // One new combination per distinct set of the OTHER options, each modelled on the first that has it.
+  const models = new Map<string, any>()
+  for (const v of variants) {
+    const others = buildVariantComboKey(Object.fromEntries(Object.entries(v.combo).filter(([t]) => t !== option.title)) as Record<string, string>)
+    if (!models.has(others)) models.set(others, v)
+  }
+  if (variants.length + models.size > MAX_VARIANT_COMBOS) {
+    return { ok: false, status: 422, message: `Demasiadas combinaciones. Máximo ${MAX_VARIANT_COMBOS}.` }
+  }
+  if ([...models.values()].some((v) => v.manage_inventory) && !inventoryLocationId) {
+    return { ok: false, status: 422, message: 'Tu tienda no tiene un lugar para guardar existencias.' }
+  }
+
+  // On this product only: creates the value and attaches it, and leaves the existing ones as they are.
+  await (scope.resolve(Modules.PRODUCT) as any).updateProductOptionValuesOnProduct({ product_id: id, product_option_id: option.id, add: [{ value }] })
+  const { result } = await createProductVariantsWorkflow(scope).run({
+    input: {
+      product_variants: [...models.values()].map((model) => {
+        const combo = { ...model.combo, [option.title]: value }
+        return {
+          product_id: id,
+          title: Object.values(combo).join(' / '),
+          sku: generateSku(),
+          options: combo,
+          manage_inventory: !!model.manage_inventory,
+          allow_backorder: !!model.allow_backorder,
+          prices: ((model.prices ?? []) as any[]).map((p) => ({
+            amount: p.amount, currency_code: p.currency_code, min_quantity: p.min_quantity ?? undefined, max_quantity: p.max_quantity ?? undefined,
+          })),
+        }
+      }),
+    },
+  })
+  for (const created of result as Array<{ id: string; manage_inventory?: boolean }>) {
+    if (created.manage_inventory) await provisionVariantInventory(scope, { variantId: created.id, locationId: inventoryLocationId!, quantity: 0 })
+  }
+  return { ok: true }
+}
+
 /**
  * Add priced option dimensions to a listing still on the single auto-created
  * "Default"/"Default" variant, via additive-only workflows (see the
@@ -376,7 +458,7 @@ export async function updateSellerProduct(
   // is not transactional; discovering a missing US location after title/price writes
   // would return an error around a partial success.
   const writesManagedInventory = (body.quantity !== undefined && body.quantity !== null)
-    || body.option_dimensions !== undefined
+    || body.option_dimensions !== undefined || body.add_option_value !== undefined
     || body.inventory_mode === 'tracked'
     || body.inventory_mode === 'backorder'
   if (writesManagedInventory) {
@@ -516,7 +598,7 @@ export async function updateSellerProduct(
   if (body.option_dimensions !== undefined
     && (body.price_cents !== undefined || body.quantity !== undefined || body.variant_tiers !== undefined
       || body.unit_cost_cents !== undefined || body.inventory_mode !== undefined
-      || body.dispatch_estimate !== undefined || body.ml_price_cents !== undefined)) {
+      || body.dispatch_estimate !== undefined || body.ml_price_cents !== undefined || body.add_option_value !== undefined)) {
     return {
       ok: false,
       status: 422,
@@ -529,6 +611,11 @@ export async function updateSellerProduct(
     const result = await applyOptionDimensions(
       scope, id, body.option_dimensions, body.variant_prices, currencyCode!, inventoryLocationForWrite,
     )
+    if (!result.ok) return result
+  }
+
+  if (body.add_option_value !== undefined) {
+    const result = await addOptionValue(scope, id, body.add_option_value, inventoryLocationForWrite)
     if (!result.ok) return result
   }
 
@@ -598,7 +685,7 @@ export async function updateSellerProduct(
     ]
   }
 
-  const needsMetadataMerge = body.metadata !== undefined || body.attrs !== undefined
+  const needsMetadataMerge = body.metadata !== undefined || body.attrs !== undefined || body.mix_group !== undefined
   if (needsMetadataMerge) {
     const { data: rows } = await remoteQuery.graph({
       entity: 'product',
@@ -612,6 +699,7 @@ export async function updateSellerProduct(
       ...(body.attrs !== undefined
         ? { attrs: { ...((current.attrs as Record<string, unknown> | undefined) ?? {}), ...body.attrs } }
         : {}),
+      ...(body.mix_group !== undefined ? { mix_group: cleanMixGroupName(body.mix_group) } : {}),
     }
   }
 
@@ -806,8 +894,9 @@ export async function updateSellerProduct(
     const variant = body.variant_id
       ? variants.find((v) => v.id === body.variant_id)
       : variants.length <= 1 ? variants[0] : undefined
-    if (!variant) {
-      return variants.length > 1
+    const targets: any[] = body.tiers_for_all ? variants : variant ? [variant] : []
+    if (!targets.length) {
+      return variants.length > 1 && !body.variant_id
         ? { ok: false, status: 422, message: 'Este producto tiene varias variantes; especifica variant_id.' }
         : { ok: false, status: 404, message: 'variant_id no encontrado en este producto.' }
     }
@@ -815,16 +904,18 @@ export async function updateSellerProduct(
     const { data: varRows } = await remoteQuery.graph({
       entity: 'product_variant',
       fields: ['id', 'price_set.id'],
-      filters: { id: variant.id },
+      filters: { id: targets.map((v) => v.id) },
     })
-    const priceSetId = (varRows?.[0] as any)?.price_set?.id
-    if (!priceSetId) {
+    const priceSets = new Map(((varRows ?? []) as any[]).map((v) => [v.id, v.price_set?.id as string | undefined]))
+    // Every target is checked before the first price is touched: never half of the sizes repriced.
+    if (targets.some((v) => !priceSets.get(v.id))) {
       return { ok: false, status: 422, message: 'Esta variante no tiene un conjunto de precios; agrega un precio primero.' }
     }
 
-    // Replace: soft-delete the variant's existing market-currency prices (the
-    // flat no-tier price included), then add the full tier ladder.
-    const existingMarketPriceIds: string[] = ((variant.prices ?? []) as Array<{ id: string; currency_code: string }>)
+    // Replace: soft-delete the existing market-currency prices (the flat no-tier price included), then add
+    // the full tier ladder.
+    const existingMarketPriceIds: string[] = targets
+      .flatMap((v) => (v.prices ?? []) as Array<{ id: string; currency_code: string }>)
       .filter((p) => p.currency_code === currencyCode)
       .map((p) => p.id)
     if (existingMarketPriceIds.length > 0) {
@@ -832,16 +923,16 @@ export async function updateSellerProduct(
     }
     // Same key-name bug as the flat price_cents branch above — Medusa's
     // AddPricesDTO field is `priceSetId` (camelCase), not `price_set_id`.
-    await (pricingService as any).addPrices([{
-      priceSetId,
-      prices: body.variant_tiers.map((tier) => ({
+    await (pricingService as any).addPrices(targets.map((target) => ({
+      priceSetId: priceSets.get(target.id),
+      prices: body.variant_tiers!.map((tier) => ({
         amount: tier.amount,
         currency_code: currencyCode!,
         min_quantity: tier.min_quantity,
         max_quantity: tier.max_quantity,
         rules: {},
       })),
-    }])
+    })))
   }
 
   // ── Unit cost (COGS) — variant.metadata.unit_cost_cents ──────────────────

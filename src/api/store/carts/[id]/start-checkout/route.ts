@@ -38,6 +38,7 @@ import { OFFER_SESSION_TTL_MS, claimOfferForCheckout, releaseOfferClaim, resolve
 import { checkFulfillmentMethod, sellerShippingInput } from '../../../../../lib/fulfillment-method-guard'
 import { correosGate } from '../../../../../lib/correos-gate'
 import { checkItemAmount } from '../../../../../lib/zero-amount-guard'
+import { mixedPricesForCart } from '../../../_utils/mixed-pack-prices'
 import { checkShippingQuote, shippingQuoteKey } from '../../../../../lib/shipping-quote-signature'
 import { supabaseRead } from '../../../_utils/supabase-read'
 import { resolveRentalCheckout, type RentalBooking } from '../../../../../lib/rental-checkout'
@@ -814,6 +815,18 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   }
 
   const currency = (cart.currency_code ?? 'mxn').toLowerCase()
+  // ── Mixed packs (lib/mixed-packs.ts) ──────────────────────────────────────
+  // Pieces of one group count together, so twelve different pairs get the dozen price. Worked out here, from
+  // the products' own quantity prices, and written onto the cart lines below once every check has passed: the
+  // order then shows what each piece really cost. An agreed offer, a rental, a support payment and a cart our
+  // own server priced already have their price.
+  const ownPrice = !!(rentalBooking || supportCheckout || body.offer_amount_cents || serverCartSource)
+  const mixPrices = ownPrice ? [] : await mixedPricesForCart(remoteQuery, (cart.items ?? []) as any[], currency)
+  const mixPriceById = new Map(mixPrices.map((p) => [p.id, p]))
+  for (const i of (cart.items ?? []) as any[]) {
+    const mix = mixPriceById.get(i.id)
+    if (mix) i.unit_price = mix.unit_price
+  }
   // A plain listCarts may not compute `total`; fall back to summing line items
   // (same unit as cart.total — variant prices are stored as integer cents).
   const itemsTotalCents = (cart.items ?? []).reduce(
@@ -822,7 +835,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   )
   // Rental total (server-recomputed) wins over every other source — a client
   // `offer_amount_cents` sent alongside `rental` is ignored (tamper guarantee).
-  const rawItemsCents = rentalBooking?.total_cents ?? supportCheckout?.amount_cents ?? body.offer_amount_cents ?? (Math.round(Number(cart.total ?? 0)) || itemsTotalCents)
+  const rawItemsCents = rentalBooking?.total_cents ?? supportCheckout?.amount_cents ?? body.offer_amount_cents ?? ((mixPrices.length ? 0 : Math.round(Number(cart.total ?? 0))) || itemsTotalCents)
   const shippingQuote = normalizeShippingQuote(body.shipping_quote)
   const shippingCents = shippingQuote?.amount_cents ?? 0
   // A shipping price is charged ONLY when this server quoted it (lib/shipping-quote-signature.ts).
@@ -833,6 +846,10 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       body.shipping_quote as any,
       {
         productIds: (cart.items ?? []).map((i: any) => i.product_id ?? i.variant?.product_id),
+        pieces: ((cart.items ?? []) as any[]).reduce((sum: Map<string, number>, i) => {
+          const pid = i.product_id ?? i.variant?.product_id
+          return pid ? sum.set(pid, (sum.get(pid) ?? 0) + Number(i.quantity ?? 1)) : sum
+        }, new Map<string, number>()),
         postalCode: body.shipping_address?.postal_code,
       },
       Date.now(),
@@ -941,9 +958,13 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   // offer override (offer_amount_cents already reflects an agreed price).
   const bundleSettings = (sellerSettings.bundles ?? null) as BundleSettings | null
   const itemCount = (cart.items ?? []).length
-  const bundleTier = body.offer_amount_cents || supportCheckout || rentalBooking || serverCartSource ? null : resolveBundleTier(bundleSettings, itemCount)
+  // Pieces of a mixed pack already carry their quantity price; the shop's % never comes off on top of it.
+  const bundleBaseCents = ((cart.items ?? []) as any[])
+    .filter((i) => !mixPriceById.has(i.id))
+    .reduce((sum: number, i) => sum + Math.round(Number(i.unit_price ?? 0) * Number(i.quantity ?? 1)), 0)
+  const bundleTier = ownPrice || bundleBaseCents === 0 ? null : resolveBundleTier(bundleSettings, itemCount)
   const bundleDiscountCents = bundleTier
-    ? Math.round(itemsTotalCents * bundleTier.percent_off / 100)
+    ? Math.round(bundleBaseCents * bundleTier.percent_off / 100)
     : 0
 
   // ── Coupon code (seller-scoped) ───────────────────────────────────────────
@@ -1077,6 +1098,9 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   }
 
   try {
+    if (mixPrices.length) {
+      await cartService.updateLineItems(mixPrices.map((p) => ({ id: p.id, unit_price: p.unit_price, is_custom_price: true }) as any))
+    }
     await cartService.updateCarts(cartId, {
       ...(body.shipping_address ? { shipping_address: medusaAddress(body.shipping_address) as any } : {}),
       metadata: {
