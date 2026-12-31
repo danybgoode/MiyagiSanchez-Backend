@@ -16,6 +16,7 @@ import { counterCartMatchesClaim, disallowedCounterProviders } from '../../lib/i
 import { LINK_HASH_KIND, cartHoldsLink } from '../../lib/payment-link-cart'
 import { derivePaymentLinkState } from '../../lib/payment-link'
 import { SELLER_MODULE } from '../../modules/seller'
+import { mixedPricesForCart } from '../../api/store/_utils/mixed-pack-prices'
 import { resolveSellerMpToken } from '../../api/store/_utils/mp'
 
 const PROCESSABLE = new Set(['pending', 'requires_more', 'authorized', 'captured', 'pending_authorization'])
@@ -101,12 +102,34 @@ async function validatePaymentLinkCart(container: any, inPerson: any, cart: any,
   }
 }
 
+/**
+ * A dozen price belongs to a dozen pieces (lib/mixed-packs.ts). A cart stays editable through Medusa's public
+ * routes after checkout priced it, so twelve pieces could be priced, eleven removed, and one registered at the
+ * dozen price. Only for payments nobody has collected yet: when a processor already took the money for the full
+ * pack, the order must still exist.
+ */
+async function assertPackStillEarned(container: any, cart: any): Promise<void> {
+  const items = ((cart?.items ?? []) as any[])
+  if (!items.some((i) => i?.is_custom_price)) return
+  const manual = ((cart?.payment_collection?.payment_sessions ?? []) as Array<{ provider_id?: string; status?: string }>)
+    .some((s) => PROCESSABLE.has(String(s?.status)) && s?.provider_id === 'pp_manual_manual')
+  if (!manual) return
+  const now = await mixedPricesForCart(container.resolve(ContainerRegistrationKeys.QUERY), items, String(cart.currency_code ?? 'mxn').toLowerCase())
+  const priceNow = new Map(now.map((p) => [p.id, p.unit_price]))
+  if (items.some((i) => i?.is_custom_price && Number(i.unit_price) < (priceNow.get(i.id) ?? 0))) {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, 'This pack changed after it was priced.')
+  }
+}
+
 completeCartWorkflow.hooks.validate(async ({ cart }, { container }) => {
   const cartId = (cart as any)?.id
   if (!cartId) return
   const inPerson: any = container.resolve(IN_PERSON_MODULE)
   const [claim] = await inPerson.listInPersonSales({ cart_id: cartId }, { take: 1 })
-  if (!claim) return validatePaymentLinkCart(container, inPerson, cart, cartId)
+  if (!claim) {
+    await assertPackStillEarned(container, cart)
+    return validatePaymentLinkCart(container, inPerson, cart, cartId)
+  }
   // A closed sale cannot become an order — except a CARD sale, whose provider authorizes
   // only a payment the processor confirmed: money already taken must still become its
   // order (never hidden). Transfer/cash authorize unconditionally, so after a cancel

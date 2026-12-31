@@ -9,7 +9,7 @@
  *
  * What the signature binds (all of it, or the token does not verify):
  *   rate_id, carrier, service, amount_cents, currency  — the rate itself
- *   products   — the sorted, de-duplicated Medusa product ids the rate was quoted for
+ *   products   — the Medusa product ids the rate was quoted for, each with its number of pieces
  *   postal     — the destination postal code, normalised
  *   exp        — expiry (ms since epoch)
  * There is NO cart id: the buyer's checkout page asks for rates before any cart exists (the cart
@@ -43,6 +43,8 @@ export type SignedRateFields = {
 
 export type QuoteBinding = {
   productIds: Array<string | null | undefined>
+  /** Pieces per product id; a product missing here counts as one. A rate for 1 pair must not ship 144. */
+  pieces?: ReadonlyMap<string, number>
   postalCode: string | null | undefined
 }
 
@@ -64,20 +66,21 @@ function normalizePostal(p: string | null | undefined): string {
   return String(p ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-function normalizeProducts(ids: QuoteBinding['productIds']): string[] {
-  return Array.from(new Set(ids.filter((x): x is string => typeof x === 'string' && x.length > 0))).sort()
+function normalizeProducts({ productIds, pieces }: QuoteBinding): Array<[string, number]> {
+  return Array.from(new Set(productIds.filter((x): x is string => typeof x === 'string' && x.length > 0))).sort()
+    .map((id) => [id, pieces?.get(id) ?? 1])
 }
 
 function mac(key: Buffer, rate: SignedRateFields, binding: QuoteBinding, exp: number): Buffer {
   // JSON array, not string concatenation: no delimiter ambiguity between adjacent fields.
   const payload = JSON.stringify([
-    1,
+    2,
     rate.rate_id,
     rate.carrier,
     rate.service,
     rate.amount_cents,
     String(rate.currency).toUpperCase(),
-    normalizeProducts(binding.productIds),
+    normalizeProducts(binding),
     normalizePostal(binding.postalCode),
     exp,
   ])

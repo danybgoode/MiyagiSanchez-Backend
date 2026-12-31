@@ -53,6 +53,11 @@ describe('shipping quote signature', () => {
     expect((check(quote(), { ...binding, productIds: ['prod_a'] }) as any).ok).toBe(false)
     expect((check(quote(), { ...binding, postalCode: '44100' }) as any).ok).toBe(false)
   })
+  it('refuses a rate quoted for one piece when the cart holds a dozen', () => {
+    const pieces = (n: number) => new Map([['prod_a', n]])
+    expect(check(quote(), { ...binding, pieces: pieces(1) })).toEqual({ ok: true })
+    expect((check(quote(), { ...binding, pieces: pieces(12) }) as any).reason).toBe('mismatch')
+  })
   it('refuses once expired, and not before', () => {
     expect(check(quote(), binding, NOW + SHIPPING_QUOTE_TTL_MS - 1)).toEqual({ ok: true })
     expect((check(quote(), binding, NOW + SHIPPING_QUOTE_TTL_MS + 1) as any).reason).toBe('expired')
