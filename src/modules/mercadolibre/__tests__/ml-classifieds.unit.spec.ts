@@ -26,6 +26,7 @@ describe('property ads', () => {
   it('splits phone numbers', () => {
     expect(splitPhone('9841234567')).toEqual({ country: '52', local: '9841234567' })
     expect(splitPhone('13055551234')).toEqual({ country: '1', local: '3055551234' })
+    expect(splitPhone('5219841234567')).toEqual({ country: '52', local: '9841234567' })
   })
   it('a refused description never hides that the ad was published', async () => {
     const calls: string[] = []
@@ -48,7 +49,47 @@ describe('property ads', () => {
   it('reads people and their question, one entry per contact', async () => {
     const api = classifieds('t', async (url) => url.includes('/questions/9') ? answer(200, { text: '¿Sigue en venta?' })
       : answer(200, { paging: { total: 1 }, results: [{ item_id: 'MLM1', name: 'Luis', phone: '+52 998', leads: [{ id: 'u1', contact_type: 'question', external_id: '9' }, { id: 'u2', contact_type: 'whatsapp', external_id: '' }] }], guest: [{ item_id: 'MLM1', leads: [{ id: 'g1' }] }] }))
-    const leads = await api.leads('77', '2027-01-01', '2027-01-02')
+    const { leads, truncated } = await api.leads('77', '2027-01-01', '2027-01-02')
     expect(leads.map((l) => [l.id, l.text])).toEqual([['u1', '¿Sigue en venta?'], ['u2', null]])
+    expect(truncated).toBe(false)
+  })
+  // Every ad is paid: what nobody can confirm must never look like «it failed, try again».
+  const creating = (item: () => Promise<Response>) => classifieds('t', async (url, init) => url.endsWith('/items') && init?.method === 'POST' ? item() : answer(200, {})).publish(parseClassified(ad))
+  it.each([
+    ['a timeout', async () => { throw new DOMException('late', 'TimeoutError') }],
+    ['a gateway error', async () => answer(504, {})],
+    ['a success that cannot be read', async () => new Response('<html>', { status: 201 })],
+    ['a success without an ad number', async () => answer(201, { status: 'active' })],
+  ])('%s while creating is an unknown outcome', async (_name, item) => {
+    await expect(creating(item)).rejects.toMatchObject({ code: 'ML_OUTCOME_UNKNOWN' })
+  })
+  it('a clear refusal is a refusal, and a dead connection asks to reconnect', async () => {
+    await expect(creating(async () => answer(400, { message: 'no quota', error: 'validation_error' }))).rejects.toMatchObject({ status: 400 })
+    await expect(creating(async () => answer(401, {}))).rejects.toMatchObject({ code: 'ML_REAUTH_REQUIRED' })
+  })
+  it('an edit creates the description when there was none, and reports a refused one', async () => {
+    const run = (post: number) => { const calls: string[] = []; return { calls, done: classifieds('t', async (url, init) => {
+      calls.push(String(init?.method))
+      if (url.includes('/description')) return init?.method === 'PUT' ? answer(404, {}) : answer(post, { message: 'no phones' })
+      return answer(200, { id: 'MLM123456', status: 'active' })
+    }).update('MLM123456', parseClassified({ ...ad, location: { ...ad.location, neighborhood: '' } })) } }
+    const good = run(201), bad = run(400)
+    await expect(good.done).resolves.toMatchObject({ warning: null })
+    expect(good.calls).toEqual(['PUT', 'PUT', 'POST'])
+    await expect(bad.done).resolves.toMatchObject({ warning: expect.stringContaining('no phones') })
+  })
+  it('an unreadable page of people is an error, and a list that was cut short says so', async () => {
+    await expect(classifieds('t', async () => new Response('', { status: 200 })).leads('77', '2027-01-01', '2027-01-02')).rejects.toThrow()
+    const endless = classifieds('t', async () => answer(200, { paging: { total: 9999 }, results: [{ item_id: 'MLM1', leads: [{ id: 'a', contact_type: 'call' }, { contact_type: 'call' }] }] }))
+    const r = await endless.leads('77', '2027-01-01', '2027-01-02')
+    expect(r.truncated).toBe(true)
+    expect(r.leads.every((l) => l.id === 'a')).toBe(true) // a row without an id cannot be told from the next one
+    const mute = classifieds('t', async (url) => url.includes('/questions/') ? answer(500, {}) : answer(200, { paging: { total: 1 }, results: [{ item_id: 'MLM1', leads: [{ id: 'u', contact_type: 'question', external_id: '9' }] }] }))
+    expect((await mute.leads('77', '2027-01-01', '2027-01-02')).leads[0]).toMatchObject({ text: null, unread: true })
+  })
+  it('reads only the ads of the connected account', async () => {
+    const api = classifieds('t', async () => answer(200, { id: 'MLM123456', status: 'closed', seller_id: 77 }))
+    await expect(api.read('MLM123456', '77')).resolves.toMatchObject({ status: 'closed' })
+    await expect(api.read('MLM123456', '78')).rejects.toMatchObject({ code: 'NOT_HERS' })
   })
 })
