@@ -343,7 +343,7 @@ export async function publishItem(accessToken: string, item: MlItemPayload): Pro
  * comes back this way). Best-effort parse: any shape mismatch degrades to
  * `null` rather than throwing while already handling an error.
  */
-async function parseMlErrorBody(res: Response): Promise<{ message: string | null; code: string | null } | null> {
+export async function parseMlErrorBody(res: Response): Promise<{ message: string | null; code: string | null } | null> {
   try {
     const body = (await res.json()) as {
       message?: unknown
